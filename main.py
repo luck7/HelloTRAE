@@ -35,6 +35,9 @@ T_STEEL = 2
 T_WATER = 3
 T_GRASS = 4
 
+# 唯一的地形通行规则：坦克无法穿越的地块（子弹规则不同，见 _update_bullet）
+TANK_BLOCKING_TILES = (T_BRICK, T_STEEL, T_WATER)
+
 # Directions
 UP, DOWN, LEFT, RIGHT = 'up', 'down', 'left', 'right'
 DIR_VEC = {
@@ -196,10 +199,11 @@ def bullet_rect(b):
 # Bullet
 # ----------------------------------------------------------------------
 class Bullet(Actor):
-    def __init__(self, x, y, direction, owner):
+    def __init__(self, x, y, direction, owner, shooter=None):
         super().__init__(DIR_BULLET_IMG[direction], (x, y))
         self.direction = direction
         self.owner = owner  # 'player' or 'enemy'
+        self.shooter = shooter  # 发射者，用于"每辆坦克同屏子弹数"限制
         self.alive = True
         dx, dy = DIR_VEC[direction]
         self.vx = dx * BULLET_SPEED
@@ -252,29 +256,30 @@ class Tank(Actor):
         self.direction = new_dir
         self.image = DIR_TANK_IMG[self.kind][new_dir]
 
-    def try_move(self, dx, dy, game):
-        new_x = self.x + dx
-        new_y = self.y + dy
-        new_rect = rect_for_center(new_x, new_y, TILE_SIZE - 2)
-        # Bounds check (stay inside playfield)
-        if (new_rect.left < 0 or new_rect.right > GAME_W or
-                new_rect.top < 0 or new_rect.bottom > GAME_H):
+    def can_occupy(self, x, y, game):
+        """判断坦克中心移动到 (x, y) 是否合法：边界、地形、基地、其他坦克。"""
+        rect = rect_for_center(x, y, TILE_SIZE - 2)
+        if (rect.left < 0 or rect.right > GAME_W or
+                rect.top < 0 or rect.bottom > GAME_H):
             return False
-        # Wall collisions
-        for c, r in self._cells_under(new_rect):
+        for c, r in self._cells_under(rect):
             if 0 <= c < GRID_W and 0 <= r < GRID_H:
-                t = game.grid[r][c]
-                if t in (T_BRICK, T_STEEL, T_WATER):
+                if game.grid[r][c] in TANK_BLOCKING_TILES:
                     return False
-        # Base collision (cannot drive over base)
-        if new_rect.colliderect(game.base_rect):
+        if rect.colliderect(game.base_rect):
             return False
-        # Tank-tank collisions
         for tank in game.tanks:
             if tank is self or not tank.alive:
                 continue
-            if new_rect.colliderect(rect_for_center(tank.x, tank.y, TILE_SIZE - 2)):
+            if rect.colliderect(rect_for_center(tank.x, tank.y, TILE_SIZE - 2)):
                 return False
+        return True
+
+    def try_move(self, dx, dy, game):
+        new_x = self.x + dx
+        new_y = self.y + dy
+        if not self.can_occupy(new_x, new_y, game):
+            return False
         self.x = new_x
         self.y = new_y
         return True
@@ -294,21 +299,19 @@ class Tank(Actor):
     def shoot(self, game):
         if self.shoot_cooldown > 0:
             return
-        # Player can only have one bullet on screen at a time
-        if self.kind == 'player':
-            for b in game.bullets:
-                if b.owner == 'player' and b.alive:
-                    return
-        else:
-            for b in game.bullets:
-                if b.owner == 'enemy' and b.alive and b._shooter is self:
-                    return
+        owner = 'player' if self.kind == 'player' else 'enemy'
+        # 玩家同屏只允许一发子弹；敌方每辆坦克只允许一发
+        for b in game.bullets:
+            if not b.alive:
+                continue
+            if owner == 'player' and b.owner == 'player':
+                return
+            if owner == 'enemy' and b.owner == 'enemy' and b.shooter is self:
+                return
         dx, dy = DIR_VEC[self.direction]
         bx = self.x + dx * (TILE_SIZE // 2)
         by = self.y + dy * (TILE_SIZE // 2)
-        b = Bullet(bx, by, self.direction, 'player' if self.kind == 'player' else 'enemy')
-        b._shooter = self
-        game.bullets.append(b)
+        game.bullets.append(Bullet(bx, by, self.direction, owner, shooter=self))
         self.shoot_cooldown = PLAYER_SHOOT_COOLDOWN if self.kind == 'player' \
             else random.randint(ENEMY_SHOOT_COOLDOWN_MIN, ENEMY_SHOOT_COOLDOWN_MAX)
         if self.kind == 'player':
@@ -381,26 +384,16 @@ class EnemyTank(Tank):
             self.shoot(game)
 
     def _pick_direction(self, game):
-        # Bias toward the base / player for some aggression
+        # 随机挑一个"下一步不会撞墙/基地/其他坦克"的方向
         choices = [UP, DOWN, LEFT, RIGHT]
         random.shuffle(choices)
-        # Prefer direction that doesn't immediately collide
         for d in choices:
             dx, dy = DIR_VEC[d]
-            test_rect = rect_for_center(self.x + dx * TANK_SPEED, self.y + dy * TANK_SPEED, TILE_SIZE - 2)
-            if (0 <= test_rect.left and test_rect.right <= GAME_W and
-                    0 <= test_rect.top and test_rect.bottom <= GAME_H):
-                blocked = False
-                for c, r in self._cells_under(test_rect):
-                    if 0 <= c < GRID_W and 0 <= r < GRID_H:
-                        t = game.grid[r][c]
-                        if t in (T_BRICK, T_STEEL, T_WATER):
-                            blocked = True
-                            break
-                if not blocked:
-                    self.set_direction(d)
-                    return
-        self.set_direction(random.choice([UP, DOWN, LEFT, RIGHT]))
+            if self.can_occupy(self.x + dx * TANK_SPEED,
+                               self.y + dy * TANK_SPEED, game):
+                self.set_direction(d)
+                return
+        self.set_direction(random.choice(choices))
 
 
 # ----------------------------------------------------------------------
@@ -439,6 +432,9 @@ class Game:
 
     def start_game(self):
         self.grid = parse_level()
+        # parse_level() 会重设 BASE_CELL，此处必须同步基地判定框
+        self.base_rect = rect_for_center(*cell_to_pixel(*BASE_CELL))
+        self._base_destroyed_pos = cell_to_pixel(*BASE_CELL)
         self.bullets = []
         self.explosions = []
         self.enemies = []
@@ -512,6 +508,9 @@ class Game:
                     self._respawn_player()
                 else:
                     self._end_game(STATE_GAME_OVER)
+            # 玩家死亡可能已触发结算，本帧不再推进世界
+            if self.state != STATE_PLAYING:
+                return
 
         # Update enemies
         for e in self.enemies:
@@ -523,8 +522,10 @@ class Game:
             self._spawn_enemy()
             self.spawn_timer = SPAWN_INTERVAL
 
-        # Update bullets
+        # Update bullets（基地被毁会立即结算，剩余子弹不再推进）
         for b in self.bullets:
+            if self.state != STATE_PLAYING:
+                break
             self._update_bullet(b)
         self.bullets = [b for b in self.bullets if b.alive]
 
