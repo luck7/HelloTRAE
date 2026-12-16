@@ -6,7 +6,6 @@ pushd "%~dp0"
 
 set "VENV=.venv"
 set "PYTHON=%VENV%\Scripts\python.exe"
-set "PGZRUN=%VENV%\Scripts\pgzrun.exe"
 
 if not exist "main.py" (
     echo [ERROR] main.py not found in "%~dp0".
@@ -14,8 +13,8 @@ if not exist "main.py" (
     goto :fail
 )
 
-rem Pick the host interpreter for bootstrapping (outside the block below so that
-rem %HOST_PY% is expanded after it has been assigned).
+rem Pick the host interpreter for bootstrapping (kept outside the block below so
+rem that %HOST_PY% is expanded after it has been assigned).
 where py >nul 2>nul && (set "HOST_PY=py -3") || (set "HOST_PY=python")
 
 rem 1) Create the virtual environment on first run.
@@ -29,24 +28,36 @@ if not exist "%PYTHON%" (
     )
 )
 
-rem 2) Install dependencies only when pgzrun is missing.
-if not exist "%PGZRUN%" (
+rem 2) A moved/copied .venv keeps absolute paths in its launchers and pyvenv.cfg,
+rem    so verify the interpreter itself still works.
+"%PYTHON%" -c "import sys" >nul 2>nul
+if errorlevel 1 (
+    echo [ERROR] The virtual environment "%VENV%" is broken or was moved.
+    echo Delete the ".venv" folder and run this script again to rebuild it.
+    goto :fail
+)
+
+rem 3) Install dependencies when pgzero/pygame are missing.
+"%PYTHON%" -c "import pgzero, pygame" >nul 2>nul
+if errorlevel 1 (
     echo Installing dependencies from requirements.txt ...
     "%PYTHON%" -m pip install -r requirements.txt
     if errorlevel 1 (
         echo [ERROR] Dependency installation failed. See the pip output above.
         goto :fail
     )
+    "%PYTHON%" -c "import pgzero, pygame" >nul 2>nul
+    if errorlevel 1 (
+        echo [ERROR] pgzero/pygame still cannot be imported.
+        echo Delete the ".venv" folder and run this script again to rebuild it.
+        goto :fail
+    )
 )
 
-if not exist "%PGZRUN%" (
-    echo [ERROR] pgzrun is still missing after installation.
-    goto :fail
-)
-
-rem 3) Launch through the venv's own pgzrun.exe (do not rely on PATH).
+rem 4) Run with "python -m pgzero" instead of pgzrun.exe: the exe launcher
+rem    embeds an absolute interpreter path and breaks when the project is moved.
 echo Starting Battle City...
-"%PGZRUN%" "main.py"
+"%PYTHON%" -m pgzero "main.py"
 set "RC=%ERRORLEVEL%"
 
 if not "%RC%"=="0" (
