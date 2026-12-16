@@ -14,6 +14,7 @@
 - ✅ 转向时对齐 32px 网格，保证走直走道
 - ✅ 玩家同屏 1 发子弹，敌方每辆坦克 1 发
 - ✅ 计分系统与生命系统
+- ✅ 程序化绘制的 FC 风格结束页（砖纹取自 `sprite_sheet.png`，字形仿 `screen_gameover.png`）
 
 ## 操作说明
 
@@ -74,7 +75,8 @@ pytest
 BattleCity/
 ├── main.py              # 游戏主文件（包含全部逻辑）
 ├── tests/               # 测试
-│   └── test_level.py    # 关卡数据与画布几何校验
+│   ├── test_level.py    # 关卡数据与画布几何校验
+│   └── test_gameover.py # 结束页点阵结构校验
 ├── scripts/             # 一次性资源处理脚本（切图、重命名）
 ├── images/              # 游戏资源图片
 │   ├── tank_player_*.png    # 玩家坦克（四个方向）
@@ -100,6 +102,7 @@ BattleCity/
 游戏界面包含：
 - 416x416像素的战场画布
 - 96px 侧边栏，显示当前分数、最高分、剩余敌军和生命数
+- 结束页按 `screen_gameover.png` 的点阵布局，用 `sprite_sheet.png` 的砖块纹理程序化拼出 `GAME / OVER`，不使用整张截图贴片
 
 ## 开发说明
 
