@@ -26,7 +26,6 @@ GAME_H = GRID_H * TILE_SIZE   # 416
 HUD_W = 96
 WIDTH = GAME_W + HUD_W   # 512
 HEIGHT = GAME_H          # 416
-FPS = 60
 
 # Tile types
 T_EMPTY = 0
@@ -77,16 +76,13 @@ STATE_WIN = 'win'
 # Colors
 BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)
-DARK_GRAY = (60, 60, 60)
 GRAY = (110, 110, 110)
 LIGHT_GRAY = (180, 180, 180)
 HUD_BG = (24, 24, 24)
 HUD_BORDER = (90, 90, 90)
-RED = (210, 60, 60)
 YELLOW = (230, 200, 60)
 GREEN = (70, 200, 70)
 ORANGE = (220, 130, 40)
-BROWN = (140, 90, 50)
 
 # Tuning
 TANK_SPEED = 2
@@ -166,11 +162,6 @@ def cell_to_pixel(col, row):
     return col * TILE_SIZE + TILE_SIZE // 2, row * TILE_SIZE + TILE_SIZE // 2
 
 
-def pixel_to_cell(x, y):
-    """Convert pixel center to grid cell."""
-    return int((x - TILE_SIZE // 2) // TILE_SIZE), int((y - TILE_SIZE // 2) // TILE_SIZE)
-
-
 def snap_axis(value):
     """Snap a pixel center to the nearest tile center on its axis."""
     return round((value - TILE_SIZE // 2) / TILE_SIZE) * TILE_SIZE + TILE_SIZE // 2
@@ -209,14 +200,6 @@ class Bullet(Actor):
         self.vx = dx * BULLET_SPEED
         self.vy = dy * BULLET_SPEED
 
-    def update(self):
-        self.x += self.vx
-        self.y += self.vy
-        # Out of bounds
-        if (self.x < 0 or self.x > GAME_W or
-                self.y < 0 or self.y > GAME_H):
-            self.alive = False
-
 
 # ----------------------------------------------------------------------
 # Explosion
@@ -234,8 +217,6 @@ class Explosion(Actor):
 # Tank base class
 # ----------------------------------------------------------------------
 class Tank(Actor):
-    tank_type = 'player'
-
     def __init__(self, kind, x, y, direction=UP):
         super().__init__(DIR_TANK_IMG[kind][direction], (x, y))
         self.kind = kind
@@ -243,7 +224,6 @@ class Tank(Actor):
         self.alive = True
         self.shoot_cooldown = 0
         self.protection = 0  # frames of invulnerability
-        self.moving = False
 
     def set_direction(self, new_dir):
         if new_dir == self.direction:
@@ -334,23 +314,21 @@ class PlayerTank(Tank):
             return
         self.shoot_cooldown = max(0, self.shoot_cooldown - 1)
         self.protection = max(0, self.protection - 1)
-        self.moving = False
         # Movement input (priority: last pressed wins)
         if keyboard.left or keyboard.a:
             self.set_direction(LEFT)
-            self.moving = self.try_move(-TANK_SPEED, 0, game)
+            self.try_move(-TANK_SPEED, 0, game)
         elif keyboard.right or keyboard.d:
             self.set_direction(RIGHT)
-            self.moving = self.try_move(TANK_SPEED, 0, game)
+            self.try_move(TANK_SPEED, 0, game)
         elif keyboard.up or keyboard.w:
             self.set_direction(UP)
-            self.moving = self.try_move(0, -TANK_SPEED, game)
+            self.try_move(0, -TANK_SPEED, game)
         elif keyboard.down or keyboard.s:
             self.set_direction(DOWN)
-            self.moving = self.try_move(0, TANK_SPEED, game)
+            self.try_move(0, TANK_SPEED, game)
         if keyboard.space:
             self.shoot(game)
-        # Animation flicker while moving handled by draw()
 
 
 # ----------------------------------------------------------------------
@@ -417,9 +395,7 @@ class Game:
         self.base_alive = True
         self.base_rect = rect_for_center(*cell_to_pixel(*BASE_CELL))
         self.menu_timer = 0
-        self.state_timer = 0
         self.intro_delay = 0  # delay for "stage start" message
-        self.shake_timer = 0
         # Pre-place a destroyed-base marker
         self._base_destroyed_pos = cell_to_pixel(*BASE_CELL)
 
@@ -443,7 +419,6 @@ class Game:
         self.spawn_timer = 60
         self.base_alive = True
         self.state = STATE_PLAYING
-        self.state_timer = 0
         self.intro_delay = 90  # show "STAGE START" briefly
         px, py = cell_to_pixel(*PLAYER_SPAWN)
         self.player = PlayerTank(px, py)
@@ -490,11 +465,8 @@ class Game:
             self._update_playing()
         elif self.state == STATE_MENU:
             self.menu_timer += 1
-        else:
-            self.state_timer += 1
 
     def _update_playing(self):
-        self.state_timer += 1
         if self.intro_delay > 0:
             self.intro_delay -= 1
             # Allow minimal updates during intro
@@ -541,9 +513,6 @@ class Game:
         if self.enemies_remaining == 0 and not self.enemies:
             self._end_game(STATE_WIN)
 
-        if self.shake_timer > 0:
-            self.shake_timer -= 1
-
     def _update_bullet(self, b):
         # Move step-by-step to catch thin walls
         steps = BULLET_SPEED
@@ -555,7 +524,7 @@ class Game:
             b.x += step_x
             b.y += step_y
             if b.x < 0 or b.x > GAME_W or b.y < 0 or b.y > GAME_H:
-                self._spawn_explosion(b.x, b.y, small=True)
+                self._spawn_explosion(b.x, b.y)
                 b.alive = False
                 return
             # Wall collision
@@ -565,7 +534,7 @@ class Game:
                 t = self.grid[row][col]
                 if t == T_BRICK:
                     self.grid[row][col] = T_EMPTY
-                    self._spawn_explosion(b.x, b.y, small=True)
+                    self._spawn_explosion(b.x, b.y)
                     try:
                         sounds.destroy_wall.play()
                     except Exception:
@@ -573,7 +542,7 @@ class Game:
                     b.alive = False
                     return
                 elif t == T_STEEL:
-                    self._spawn_explosion(b.x, b.y, small=True)
+                    self._spawn_explosion(b.x, b.y)
                     try:
                         sounds.bullet_hit_wall.play()
                     except Exception:
@@ -583,14 +552,12 @@ class Game:
             # Base collision
             if self.base_alive and bullet_rect(b).colliderect(self.base_rect):
                 self.base_alive = False
-                self._spawn_explosion(*self._base_destroyed_pos, big=True)
-                self._spawn_explosion(*self._base_destroyed_pos, big=True)
+                self._spawn_explosion(*self._base_destroyed_pos)
                 try:
                     sounds.player_explode.play()
                 except Exception:
                     pass
                 b.alive = False
-                self.shake_timer = 40
                 self._end_game(STATE_GAME_OVER)
                 return
             # Tank collisions
@@ -608,7 +575,7 @@ class Game:
                         b.alive = False
                         return
                     tank.alive = False
-                    self._spawn_explosion(tank.x, tank.y, big=True)
+                    self._spawn_explosion(tank.x, tank.y)
                     try:
                         if tank.kind == 'player':
                             sounds.player_explode.play()
@@ -632,7 +599,7 @@ class Game:
                     return
 
     # ---- helpers ----
-    def _spawn_explosion(self, x, y, small=False, big=False):
+    def _spawn_explosion(self, x, y):
         self.explosions.append(Explosion(x, y))
 
     def _respawn_player(self):
@@ -657,7 +624,6 @@ class Game:
         if self.state == state:
             return
         self.state = state
-        self.state_timer = 0
         try:
             pygame.mixer.music.stop()
         except Exception:
@@ -842,7 +808,6 @@ def on_key_down(key):
     if game.state == STATE_PLAYING:
         if key == keys.P:
             game.state = STATE_PAUSED
-            game.state_timer = 0
         elif key == keys.ESCAPE:
             game.state = STATE_MENU
             game.menu_timer = 0
