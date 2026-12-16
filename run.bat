@@ -1,6 +1,11 @@
 @echo off
 setlocal EnableExtensions
 
+rem Force UTF-8 for file reads: pgzero opens main.py with the default
+rem encoding, which is GBK on Chinese Windows and cannot decode the
+rem Chinese comments in main.py.
+set "PYTHONUTF8=1"
+
 rem Always run from the project root so images/sounds/music resolve correctly.
 pushd "%~dp0"
 
