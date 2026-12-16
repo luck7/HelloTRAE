@@ -706,6 +706,11 @@ class Game:
         self._hud_label('ENEMIES', cx, 130)
         remaining = self.enemies_remaining + len(self.enemies)
         # Draw small tank icons (max 20, in a 2-col grid)
+        # 列坐标与 14px 行距都是按 12px 图标设计的，直接贴 32px 原图会互相
+        # 重叠，因此缩放到 12x12 并缓存，避免每帧重复缩放
+        if not hasattr(self, '_enemy_icon_surf'):
+            src = pygame.image.load('images/tank_basic_down.png').convert_alpha()
+            self._enemy_icon_surf = pygame.transform.smoothscale(src, (12, 12))
         col_x_left = hud_x + 12
         col_x_right = hud_x + HUD_W - 12 - 12
         for i in range(min(remaining, 20)):
@@ -713,7 +718,7 @@ class Game:
             row = i // 2
             ix = col_x_left if col == 0 else col_x_right
             iy = 150 + row * 14
-            screen.blit('tank_basic_down', (ix, iy))
+            screen.surface.blit(self._enemy_icon_surf, (ix, iy))
 
         # Lives (player tank icon + count)
         lives_y = HEIGHT - 70
@@ -738,27 +743,30 @@ class Game:
                          fontsize=18, color=color)
 
     def _draw_menu(self):
-        # Title art (scaled and cached)
+        # 标题图限制在 320x200 区域内等比缩放并缓存，下方空间留给文字，
+        # 避免原图放大到 300px 高后与文字重叠
         if not hasattr(self, '_title_surf'):
             try:
                 src = pygame.image.load('images/screen_title.png').convert_alpha()
                 w, h = src.get_size()
-                new_w = 320
-                new_h = int(h * new_w / w)
-                self._title_surf = pygame.transform.smoothscale(src, (new_w, new_h))
+                scale = min(320 / w, 200 / h)
+                size = (max(1, int(w * scale)), max(1, int(h * scale)))
+                self._title_surf = pygame.transform.smoothscale(src, size)
             except Exception:
                 self._title_surf = None
-        if getattr(self, '_title_surf', None) is not None:
+        if self._title_surf is not None:
             rect = self._title_surf.get_rect(midtop=(WIDTH // 2, 12))
             screen.surface.blit(self._title_surf, rect)
-        screen.draw.text('TANK BATTLE', centerx=WIDTH // 2, top=190,
-                         fontsize=42, color=YELLOW, owidth=2, ocolor=BLACK)
+        else:
+            # 标题图缺失时退化为纯文字标题
+            screen.draw.text('TANK BATTLE', centerx=WIDTH // 2, top=80,
+                             fontsize=42, color=YELLOW, owidth=2, ocolor=BLACK)
         screen.draw.text('A Pygame Zero Battle City Clone',
-                         centerx=WIDTH // 2, top=240, fontsize=14, color=LIGHT_GRAY)
+                         centerx=WIDTH // 2, top=224, fontsize=14, color=LIGHT_GRAY)
         # Blinking start prompt
         if (self.menu_timer // 30) % 2 == 0:
             screen.draw.text('PRESS ENTER TO START',
-                             centerx=WIDTH // 2, top=295,
+                             centerx=WIDTH // 2, top=268,
                              fontsize=22, color=WHITE)
         # Controls
         screen.draw.text('ARROWS / WASD  -  MOVE',
