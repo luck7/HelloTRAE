@@ -57,6 +57,8 @@ eagle=sprite(304,32,16,16); flag=sprite(320,32,16,16)
 bonusicons=[sprite(256+i*16,112,16,16) for i in range(6)]
 # Bullet sprites in sprite.png are ordered as up, left, down, right (matches DIRS)
 bulletsprites=[sprite(320+i*8,100,8,8) for i in range(4)]
+bullet_explosions=[sprite(256+i*16,128,16,16) for i in range(3)]
+big_explosions=[sprite(304+i*32,128,32,32) for i in range(2)]
 
 # Maps are 26x26 half-tank tiles, so each brick can be destroyed independently.
 def make_map(stage):
@@ -176,18 +178,19 @@ def spawn_enemy():
             enemies.append(t); spawned+=1; spawn_timer=105; return
     spawn_timer=20
 
-def explode(x,y): effects.append([x,y,18])
+def explode(x,y,kind='small'): effects.append([x,y,18,kind])
 def kill_player(t):
     if t not in players: return
-    players.remove(t); explode(t.x,t.y); lives[t.player]-=1
+    players.remove(t); explode(t.x-8,t.y-8,'big'); sounds.player_explode.play(); lives[t.player]-=1
     if lives[t.player]>0:
         n=Tank(64 if t.player==0 else 128,192,'p',player=t.player)
         players.append(n)
 
-def destroy_enemy(t,owner=None):
+def destroy_enemy(t,owner=None,play_sound=True):
     global remaining,powerup,power_timer,hi_score
     if t not in enemies: return
-    enemies.remove(t); remaining-=1; explode(t.x,t.y)
+    enemies.remove(t); remaining-=1; explode(t.x-8,t.y-8,'big')
+    if play_sound: sounds.enemy_explode.play()
     if owner and owner.side=='p':
         score[owner.player]+=(t.kind+1)*100
         kills[owner.player][t.kind]+=1
@@ -206,7 +209,9 @@ def activate(t,kind):
         for x in range(11,15): levelmap[23][x]='S'
     elif kind==3: t.star=min(3,t.star+1)  # star
     elif kind==4:                        # grenade
-        for e in enemies[:]: destroy_enemy(e,t)
+        targets=enemies[:]
+        for e in targets: destroy_enemy(e,t,play_sound=False)
+        if targets: sounds.enemy_explode.play()
     else: lives[t.player]+=1              # tank
 
 def update_bullets():
@@ -216,27 +221,46 @@ def update_bullets():
         dx,dy=DIRS[b.d]; removed=False
         for _ in range(math.ceil(b.speed)):
             b.x+=dx*b.speed/math.ceil(b.speed); b.y+=dy*b.speed/math.ceil(b.speed); r=b.box()
-            if r.right<=0 or r.left>=BOARD or r.bottom<=0 or r.top>=BOARD: removed=True; break
+            if r.right<=0 or r.left>=BOARD or r.bottom<=0 or r.top>=BOARD:
+                explode(b.x-8,b.y-8,'small')
+                if b.side=='p': sounds.bullet_hit_wall.play()
+                removed=True; break
             for other in bullets[:]:
                 if other is not b and other.side!=b.side and r.colliderect(other.box()):
                     if other in bullets: bullets.remove(other)
-                    removed=True; break
+                    explode(b.x-8,b.y-8,'small'); removed=True; break
             if removed: break
             hits=[(x,y) for x,y in cells(r) if levelmap[y][x] in 'BSE']
             if hits:
+                destroyed_base=False
+                steel_blocked=False
+                wall_destroyed=False
                 for x,y in hits:
                     tile=levelmap[y][x]
-                    if tile=='B' or (tile=='S' and b.power==2): levelmap[y][x]=' '
-                    if tile=='E': base_alive=False
-                explode(b.x-4,b.y-4); removed=True; break
+                    if tile=='B' or (tile=='S' and b.power==2):
+                        levelmap[y][x]=' '; wall_destroyed=True
+                    elif tile=='S':
+                        steel_blocked=True
+                    if tile=='E' and base_alive: base_alive=False; destroyed_base=True
+                explode(b.x-8,b.y-8,'small')
+                if wall_destroyed: sounds.destroy_wall.play()
+                elif b.side=='p' and steel_blocked: sounds.bullet_hit_wall.play()
+                if destroyed_base:
+                    explode(88,184,'big')
+                removed=True; break
             targets=enemies[:] if b.side=='p' else players[:]
             for t in targets:
                 if r.colliderect(t.box()):
+                    killed=False
                     if t.inv<=0:
                         t.hp-=1
-                        if t.side=='e' and t.hp<=0: destroy_enemy(t,b.owner)
-                        elif t.side=='p': kill_player(t)
-                    removed=True; break
+                        if t.side=='e' and t.hp<=0:
+                            destroy_enemy(t,b.owner); killed=True
+                        elif t.side=='p':
+                            kill_player(t); killed=True
+                    if b.side=='p' and t.side=='e' and not killed:
+                        sounds.bullet_hit_wall.play()
+                    explode(b.x-8,b.y-8,'small'); removed=True; break
             if removed: break
         if removed and b in bullets: bullets.remove(b)
 
@@ -392,8 +416,13 @@ def draw_scene():
         if t.inv>0 and (tick//5)%2: pygame.draw.circle(screen.surface,(190,190,255),(round(OX+(t.x+8)*2),round(OY+(t.y+8)*2)),18,2)
     if powerup and (power_timer>120 or (tick//8)%2): blit(bonusicons[powerup[2]],powerup[0],powerup[1])
     for b in bullets: blit(bulletsprites[b.d], b.x-4, b.y-4)
-    for x,y,n in effects:
-        pygame.draw.circle(screen.surface,(255,220,150),(int(OX+(x+8)*2),int(OY+(y+8)*2)),max(2,int((19-n)*.8)),2)
+    for x,y,n,kind in effects:
+        if kind=='big':
+            frame = min(1, (18-n) // 6)  # 0..1 over the effect lifetime
+            blit(big_explosions[frame], x, y)
+        else:
+            frame = min(2, (18-n) // 3)  # 0..2 over the effect lifetime
+            blit(bullet_explosions[frame], x, y)
     for y,row in enumerate(levelmap):
         for x,c in enumerate(row):
             if c=='T': blit(tree,x*8,y*8)
