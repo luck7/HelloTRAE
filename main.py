@@ -181,7 +181,7 @@ def spawn_enemy():
 def explode(x,y,kind='small'): effects.append([x,y,18,kind])
 def kill_player(t):
     if t not in players: return
-    players.remove(t); explode(t.x-8,t.y-8,'big'); lives[t.player]-=1
+    players.remove(t); explode(t.x-8,t.y-8,'big'); sounds.player_explode.play(); lives[t.player]-=1
     if lives[t.player]>0:
         n=Tank(64 if t.player==0 else 128,192,'p',player=t.player)
         players.append(n)
@@ -189,7 +189,7 @@ def kill_player(t):
 def destroy_enemy(t,owner=None):
     global remaining,powerup,power_timer,hi_score
     if t not in enemies: return
-    enemies.remove(t); remaining-=1; explode(t.x-8,t.y-8,'big')
+    enemies.remove(t); remaining-=1; explode(t.x-8,t.y-8,'big'); sounds.enemy_explode.play()
     if owner and owner.side=='p':
         score[owner.player]+=(t.kind+1)*100
         kills[owner.player][t.kind]+=1
