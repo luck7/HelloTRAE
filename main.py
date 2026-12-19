@@ -55,6 +55,8 @@ water=[sprite(256+i*8,32,8,8,False) for i in range(2)]
 tree=sprite(272,32,8,8,True); ice=sprite(288,32,8,8,False)
 eagle=sprite(304,32,16,16); flag=sprite(320,32,16,16)
 bonusicons=[sprite(256+i*16,112,16,16) for i in range(6)]
+# Bullet sprites in sprite.png are ordered as up, left, down, right (matches DIRS)
+bulletsprites=[sprite(320+i*8,100,8,8) for i in range(4)]
 
 # Maps are 26x26 half-tank tiles, so each brick can be destroyed independently.
 def make_map(stage):
@@ -161,6 +163,7 @@ def fire(t):
     limit=2 if t.side=='p' and t.star>=2 else 1
     if t.cool<=0 and active<limit:
         bullets.append(Bullet(t)); t.cool=18 if t.side=='p' else 65
+        if t.side=='p': sounds.shoot.play()
 
 def spawn_enemy():
     global spawned,spawn_timer
@@ -388,7 +391,7 @@ def draw_scene():
         blit(tanks[color,typ,t.d,int(t.frame / 3) % 2],t.x,t.y)
         if t.inv>0 and (tick//5)%2: pygame.draw.circle(screen.surface,(190,190,255),(round(OX+(t.x+8)*2),round(OY+(t.y+8)*2)),18,2)
     if powerup and (power_timer>120 or (tick//8)%2): blit(bonusicons[powerup[2]],powerup[0],powerup[1])
-    for b in bullets: pygame.draw.rect(screen.surface,(240,240,240),rect(b.x-2,b.y-2,4,4))
+    for b in bullets: blit(bulletsprites[b.d], b.x-4, b.y-4)
     for x,y,n in effects:
         pygame.draw.circle(screen.surface,(255,220,150),(int(OX+(x+8)*2),int(OY+(y+8)*2)),max(2,int((19-n)*.8)),2)
     for y,row in enumerate(levelmap):
