@@ -230,21 +230,29 @@ def update_bullets():
             hits=[(x,y) for x,y in cells(r) if levelmap[y][x] in 'BSE']
             if hits:
                 destroyed_base=False
+                steel_blocked=False
                 for x,y in hits:
                     tile=levelmap[y][x]
                     if tile=='B' or (tile=='S' and b.power==2): levelmap[y][x]=' '
+                    elif tile=='S': steel_blocked=True
                     if tile=='E' and base_alive: base_alive=False; destroyed_base=True
                 explode(b.x-8,b.y-8,'small')
+                if b.side=='p' and steel_blocked: sounds.bullet_hit_wall.play()
                 if destroyed_base:
                     explode(88,184,'big')
                 removed=True; break
             targets=enemies[:] if b.side=='p' else players[:]
             for t in targets:
                 if r.colliderect(t.box()):
+                    killed=False
                     if t.inv<=0:
                         t.hp-=1
-                        if t.side=='e' and t.hp<=0: destroy_enemy(t,b.owner)
-                        elif t.side=='p': kill_player(t)
+                        if t.side=='e' and t.hp<=0:
+                            destroy_enemy(t,b.owner); killed=True
+                        elif t.side=='p':
+                            kill_player(t); killed=True
+                    if b.side=='p' and t.side=='e' and not killed:
+                        sounds.bullet_hit_wall.play()
                     explode(b.x-8,b.y-8,'small'); removed=True; break
             if removed: break
         if removed and b in bullets: bullets.remove(b)
