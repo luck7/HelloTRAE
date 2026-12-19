@@ -1,6 +1,7 @@
 """Battle City inspired arcade game. Run: python game.py"""
 import os, random, math
 os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')
+os.environ.setdefault('SDL_VIDEO_CENTERED', '1')
 import pygame
 # PGZero's prepare_mod can replace __file__; capture our own path first.
 GAME_DIR = os.path.dirname(os.path.abspath(__file__))
