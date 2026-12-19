@@ -219,7 +219,7 @@ def update_bullets():
         for _ in range(math.ceil(b.speed)):
             b.x+=dx*b.speed/math.ceil(b.speed); b.y+=dy*b.speed/math.ceil(b.speed); r=b.box()
             if r.right<=0 or r.left>=BOARD or r.bottom<=0 or r.top>=BOARD:
-                explode(b.x-8,b.y-8,'small'); removed=True; break
+                explode(b.x-8,b.y-8,'small'); sounds.bullet_hit_wall.play(); removed=True; break
             for other in bullets[:]:
                 if other is not b and other.side!=b.side and r.colliderect(other.box()):
                     if other in bullets: bullets.remove(other)
