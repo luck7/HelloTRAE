@@ -16,6 +16,8 @@ OX, OY = 32, 32
 N, TILE = 26, 8
 BOARD = N*TILE
 FPS = 60
+ENEMY_SPAWN_FRAMES = 4
+ENEMY_SPAWN_TICKS = ENEMY_SPAWN_FRAMES * 9
 DIRS = [(0,-1),(-1,0),(0,1),(1,0)]
 BLACK=(0,0,0); WHITE=(235,235,235); GREY=(110,110,110)
 atlas = pygame.image.load(os.path.join(GAME_DIR, 'images', 'sprite.png'))
@@ -58,6 +60,8 @@ bonusicons=[sprite(256+i*16,112,16,16) for i in range(6)]
 # Bullet sprites in sprite.png are ordered as up, left, down, right (matches DIRS)
 bulletsprites=[sprite(320+i*8,100,8,8) for i in range(4)]
 bullet_explosions=[sprite(256+i*16,128,16,16) for i in range(3)]
+enemy_spawn=[sprite(256+i*16,96,16,16) for i in range(ENEMY_SPAWN_FRAMES)]
+shield=[sprite(256+i*16,144,16,16) for i in range(2)]
 big_explosions=[sprite(304+i*32,128,32,32) for i in range(2)]
 
 # Maps are 26x26 half-tank tiles, so each brick can be destroyed independently.
@@ -101,7 +105,9 @@ class Tank:
     def __init__(self,x,y,side,kind=0,player=0,armored=False):
         self.x=float(x); self.y=float(y); self.side=side; self.kind=kind; self.player=player
         self.d=0 if side=='p' else 2; self.hp=4 if armored else 1
-        self.cool=0; self.turn=random.randint(25,90); self.inv=150 if side=='p' else 35
+        self.cool=0; self.turn=random.randint(25,90); self.inv=150 if side=='p' else 0
+        # Enemies materialize through the four spawn frames before they appear.
+        self.spawn_ticks=ENEMY_SPAWN_TICKS+1 if side=='e' else 0
         self.star=0; self.frame=0; self.moving=False; self.flash=False
     def box(self,x=None,y=None): return pygame.Rect(round(self.x if x is None else x),round(self.y if y is None else y),16,16)
     @property
@@ -147,7 +153,7 @@ def blocked(t,x,y):
     r=t.box(x,y)
     if r.left<0 or r.top<0 or r.right>BOARD or r.bottom>BOARD: return True
     if any(levelmap[cy][cx] in 'BSWE' for cx,cy in cells(r)): return True
-    return any(o is not t and r.colliderect(o.box()) for o in players+enemies)
+    return any(o is not t and o.spawn_ticks==0 and r.colliderect(o.box()) for o in players+enemies)
 
 def move(t):
     dx,dy=DIRS[t.d]; speed=t.speed
@@ -243,13 +249,14 @@ def update_bullets():
                         steel_blocked=True
                     if tile=='E' and base_alive: base_alive=False; destroyed_base=True
                 explode(b.x-8,b.y-8,'small')
-                if wall_destroyed: sounds.destroy_wall.play()
+                if b.side=='p' and wall_destroyed: sounds.destroy_wall.play()
                 elif b.side=='p' and steel_blocked: sounds.bullet_hit_wall.play()
                 if destroyed_base:
                     explode(88,184,'big')
                 removed=True; break
             targets=enemies[:] if b.side=='p' else players[:]
             for t in targets:
+                if t.spawn_ticks>0: continue
                 if r.colliderect(t.box()):
                     killed=False
                     if t.inv<=0:
@@ -321,6 +328,9 @@ def update():
         if spawn_timer<=0: spawn_enemy()
     for t in enemies[:]:
         t.inv=max(0,t.inv-1); t.cool=max(0,t.cool-1)
+        if t.spawn_ticks>0:
+            t.spawn_ticks-=1
+            continue
         if freeze: continue
         t.turn-=1
         if t.turn<=0:
@@ -410,10 +420,14 @@ def draw_scene():
     blit(eagle,12*8,24*8)
     if not base_alive: pygame.draw.line(screen.surface,(255,80,50),(OX+192,OY+384),(OX+224,OY+416),4)
     for t in players+enemies:
+        if t.side=='e' and t.spawn_ticks>0:
+            frame=min(ENEMY_SPAWN_FRAMES-1,(ENEMY_SPAWN_TICKS-t.spawn_ticks)//9)
+            blit(enemy_spawn[frame],t.x,t.y)
+            continue
         color=('p1' if t.player==0 else 'p2') if t.side=='p' else ('red' if t.flash and (tick//8)%2 else 'enemy')
         typ=min(3,t.star if t.side=='p' else t.kind)
         blit(tanks[color,typ,t.d,int(t.frame / 3) % 2],t.x,t.y)
-        if t.inv>0 and (tick//5)%2: pygame.draw.circle(screen.surface,(190,190,255),(round(OX+(t.x+8)*2),round(OY+(t.y+8)*2)),18,2)
+        if t.side=='p' and t.inv>0: blit(shield[(tick//8)%2],t.x,t.y)
     if powerup and (power_timer>120 or (tick//8)%2): blit(bonusicons[powerup[2]],powerup[0],powerup[1])
     for b in bullets: blit(bulletsprites[b.d], b.x-4, b.y-4)
     for x,y,n,kind in effects:
