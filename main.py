@@ -186,10 +186,11 @@ def kill_player(t):
         n=Tank(64 if t.player==0 else 128,192,'p',player=t.player)
         players.append(n)
 
-def destroy_enemy(t,owner=None):
+def destroy_enemy(t,owner=None,play_sound=True):
     global remaining,powerup,power_timer,hi_score
     if t not in enemies: return
-    enemies.remove(t); remaining-=1; explode(t.x-8,t.y-8,'big'); sounds.enemy_explode.play()
+    enemies.remove(t); remaining-=1; explode(t.x-8,t.y-8,'big')
+    if play_sound: sounds.enemy_explode.play()
     if owner and owner.side=='p':
         score[owner.player]+=(t.kind+1)*100
         kills[owner.player][t.kind]+=1
@@ -208,7 +209,9 @@ def activate(t,kind):
         for x in range(11,15): levelmap[23][x]='S'
     elif kind==3: t.star=min(3,t.star+1)  # star
     elif kind==4:                        # grenade
-        for e in enemies[:]: destroy_enemy(e,t)
+        targets=enemies[:]
+        for e in targets: destroy_enemy(e,t,play_sound=False)
+        if targets: sounds.enemy_explode.play()
     else: lives[t.player]+=1              # tank
 
 def update_bullets():
@@ -231,13 +234,17 @@ def update_bullets():
             if hits:
                 destroyed_base=False
                 steel_blocked=False
+                wall_destroyed=False
                 for x,y in hits:
                     tile=levelmap[y][x]
-                    if tile=='B' or (tile=='S' and b.power==2): levelmap[y][x]=' '
-                    elif tile=='S': steel_blocked=True
+                    if tile=='B' or (tile=='S' and b.power==2):
+                        levelmap[y][x]=' '; wall_destroyed=True
+                    elif tile=='S':
+                        steel_blocked=True
                     if tile=='E' and base_alive: base_alive=False; destroyed_base=True
                 explode(b.x-8,b.y-8,'small')
-                if b.side=='p' and steel_blocked: sounds.bullet_hit_wall.play()
+                if wall_destroyed: sounds.destroy_wall.play()
+                elif b.side=='p' and steel_blocked: sounds.bullet_hit_wall.play()
                 if destroyed_base:
                     explode(88,184,'big')
                 removed=True; break
