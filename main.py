@@ -1,839 +1,416 @@
-"""
-Battle City - Tank Battle Game
-Built with Pygame Zero.
-
-Controls:
-  Arrow Keys / WASD : Move tank
-  Space             : Fire
-  P                 : Pause / Resume
-  Enter             : Start / Restart
-  Esc               : Back to menu
-"""
-
-import pgzrun
-import random
+"""Battle City inspired arcade game. Run: python game.py"""
+import os, random, math
+os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')
 import pygame
-from pygame import Rect
+# PGZero's prepare_mod can replace __file__; capture our own path first.
+GAME_DIR = os.path.dirname(os.path.abspath(__file__))
+import pgzrun
+from stage_maps import STAGE_MAPS
 
-# ----------------------------------------------------------------------
-# Constants
-# ----------------------------------------------------------------------
-TILE_SIZE = 32
-GRID_W = 13
-GRID_H = 13
-GAME_W = GRID_W * TILE_SIZE   # 416
-GAME_H = GRID_H * TILE_SIZE   # 416
-HUD_W = 96
-WIDTH = GAME_W + HUD_W   # 512
-HEIGHT = GAME_H          # 416
-
-# Tile types
-T_EMPTY = 0
-T_BRICK = 1
-T_STEEL = 2
-T_WATER = 3
-T_GRASS = 4
-
-# 唯一的地形通行规则：坦克无法穿越的地块（子弹规则不同，见 _update_bullet）
-TANK_BLOCKING_TILES = (T_BRICK, T_STEEL, T_WATER)
-
-# Directions
-UP, DOWN, LEFT, RIGHT = 'up', 'down', 'left', 'right'
-DIR_VEC = {
-    UP: (0, -1),
-    DOWN: (0, 1),
-    LEFT: (-1, 0),
-    RIGHT: (1, 0),
-}
-DIR_BULLET_IMG = {
-    UP: 'bullet_up',
-    DOWN: 'bullet_down',
-    LEFT: 'bullet_left',
-    RIGHT: 'bullet_right',
-}
-DIR_TANK_IMG = {
-    'player': {
-        UP: 'tank_player_up',
-        DOWN: 'tank_player_down',
-        LEFT: 'tank_player_left',
-        RIGHT: 'tank_player_right',
-    },
-    'enemy': {
-        UP: 'tank_basic_up',
-        DOWN: 'tank_basic_down',
-        LEFT: 'tank_basic_left',
-        RIGHT: 'tank_basic_right',
-    },
-}
-
-# Game states
-STATE_MENU = 'menu'
-STATE_PLAYING = 'playing'
-STATE_PAUSED = 'paused'
-STATE_GAME_OVER = 'game_over'
-STATE_WIN = 'win'
-
-# Colors
-BLACK = (0, 0, 0)
-WHITE = (255, 255, 255)
-GRAY = (110, 110, 110)
-LIGHT_GRAY = (180, 180, 180)
-HUD_BG = (24, 24, 24)
-HUD_BORDER = (90, 90, 90)
-YELLOW = (230, 200, 60)
-GREEN = (70, 200, 70)
-ORANGE = (220, 130, 40)
-
-# Tuning
-TANK_SPEED = 2
-BULLET_SPEED = 4
-PLAYER_LIVES = 3
-MAX_ENEMIES_ON_SCREEN = 4
-TOTAL_ENEMIES = 20
-PLAYER_SHOOT_COOLDOWN = 18      # frames
-ENEMY_SHOOT_COOLDOWN_MIN = 50
-ENEMY_SHOOT_COOLDOWN_MAX = 150
-ENEMY_DIR_CHANGE_MIN = 40
-ENEMY_DIR_CHANGE_MAX = 180
-SPAWN_INTERVAL = 180             # frames between enemy spawns
-SPAWN_PROTECTION = 120           # frames of invulnerability after spawn
-ENEMY_SPAWN_POINTS = []          # filled from map
-PLAYER_SPAWN = (0, 0)            # filled from map
-BASE_CELL = (0, 0)               # filled from map
-
-# ----------------------------------------------------------------------
-# Level Map
-#   .  empty       B  brick        S  steel
-#   W  water       G  grass        H  base (eagle)
-#   E  enemy spawn P  player spawn
-# ----------------------------------------------------------------------
-LEVEL_MAP = [
-    "E.....E.....E",
-    ".............",
-    "..BBBBBBBBB..",
-    "..B.......B..",
-    "..B.SSSSS.B..",
-    "..B...G...B..",
-    "..BBBBBBBBB..",
-    ".............",
-    ".WW...G...WW.",
-    ".WW.......WW.",
-    ".............",
-    ".....BBB.....",
-    "....PBHB.....",
-    
-]
+LOGICAL_WIDTH, LOGICAL_HEIGHT = 512, 480
+WIDTH, HEIGHT = LOGICAL_WIDTH * 2, LOGICAL_HEIGHT * 2
+canvas = pygame.Surface((LOGICAL_WIDTH, LOGICAL_HEIGHT))
+TITLE = 'Battle City'
+S = 2
+OX, OY = 32, 32
+N, TILE = 26, 8
+BOARD = N*TILE
+FPS = 60
+DIRS = [(0,-1),(-1,0),(0,1),(1,0)]
+BLACK=(0,0,0); WHITE=(235,235,235); GREY=(110,110,110)
+atlas = pygame.image.load(os.path.join(GAME_DIR, 'images', 'sprite.png'))
+reference_screens = {name: pygame.transform.scale(
+    pygame.image.load(os.path.join(GAME_DIR, 'images', 'screen_'+name+'.png')),
+    (LOGICAL_WIDTH, LOGICAL_HEIGHT))
+    for name in ('title', 'gameover', 'demo')}
 
 
-def parse_level():
-    """Parse LEVEL_MAP into a tile grid and locate spawn / base cells."""
-    global ENEMY_SPAWN_POINTS, PLAYER_SPAWN, BASE_CELL
-    grid = [[T_EMPTY for _ in range(GRID_W)] for _ in range(GRID_H)]
-    enemy_spawns = []
-    player_spawn = (GRID_W // 2, GRID_H - 1)
-    base_cell = (GRID_W // 2, GRID_H - 2)
-    for r, row in enumerate(LEVEL_MAP):
-        for c, ch in enumerate(row):
-            if ch == 'B':
-                grid[r][c] = T_BRICK
-            elif ch == 'S':
-                grid[r][c] = T_STEEL
-            elif ch == 'W':
-                grid[r][c] = T_WATER
-            elif ch == 'G':
-                grid[r][c] = T_GRASS
-            elif ch == 'E':
-                enemy_spawns.append((c, r))
-            elif ch == 'P':
-                player_spawn = (c, r)
-            elif ch == 'H':
-                base_cell = (c, r)
-    ENEMY_SPAWN_POINTS = enemy_spawns
-    PLAYER_SPAWN = player_spawn
-    BASE_CELL = base_cell
-    return grid
+def sprite(x,y,w=16,h=16, transparent=True):
+    img=atlas.subsurface(pygame.Rect(x,y,w,h)).copy()
+    if transparent: img.set_colorkey((0,0,0))
+    return pygame.transform.scale(img,(w*S,h*S))
 
+def rect(x,y,w,h): return pygame.Rect(round(OX+x*S),round(OY+y*S),round(w*S),round(h*S))
+FONT_PATH = os.path.join(GAME_DIR, 'fonts', 'PressStart2P.ttf')
+_font_cache = {}
+def get_font(size):
+    size = max(8, int(size))
+    if size not in _font_cache: _font_cache[size] = pygame.font.Font(FONT_PATH, size)
+    return _font_cache[size]
+def text(s,x,y,size=20,color=WHITE):
+    # Press Start 2P has a wider glyph than PGZero's default font.
+    image = get_font(size * 0.62).render(str(s), False, color)
+    screen.surface.blit(image, (x,y))
+def blit(s,x,y): screen.surface.blit(s,(round(OX+x*S),round(OY+y*S)))
 
-# ----------------------------------------------------------------------
-# Helpers
-# ----------------------------------------------------------------------
-def cell_to_pixel(col, row):
-    """Convert grid cell to pixel center for a 32x32 actor."""
-    return col * TILE_SIZE + TILE_SIZE // 2, row * TILE_SIZE + TILE_SIZE // 2
+# Atlas is arranged in 16-pixel cells: direction pairs, with two animation frames.
+tanks={}
+for color,base in [('p1',(0,0)),('p2',(0,128)),('enemy',(128,0)),('red',(128,128))]:
+    for typ in range(4):
+        for d in range(4):
+            for frame in range(2):
+                tanks[color,typ,d,frame]=sprite(base[0]+d*32+frame*16,base[1]+typ*16)
+brick=sprite(256,0,8,8,False); steel=sprite(256,16,8,8,False)
+water=[sprite(256+i*8,32,8,8,False) for i in range(2)]
+tree=sprite(272,32,8,8,True); ice=sprite(288,32,8,8,False)
+eagle=sprite(304,32,16,16); flag=sprite(320,32,16,16)
+bonusicons=[sprite(256+i*16,112,16,16) for i in range(6)]
 
+# Maps are 26x26 half-tank tiles, so each brick can be destroyed independently.
+def make_map(stage):
+    if stage in STAGE_MAPS:
+        return [list(row) for row in STAGE_MAPS[stage]]
+    m=[[' ']*N for _ in range(N)]
+    def block(x,y,w,h,c):
+        for yy in range(y,min(y+h,N)):
+            for xx in range(x,min(x+w,N)):
+                if 0<=xx<N and 0<=yy<N: m[yy][xx]=c
+    # Stage one has the characteristic regularly spaced brick formations.
+    for x in (2,6,10,14,18,22):
+        for y in (2,8,14): block(x,y,2,4,'B')
+    for x in (2,6,18,22): block(x,20,2,2,'B')
+    block(10,20,2,2,'B'); block(14,20,2,2,'B')
+    if stage%4 == 2:
+        for x in (4,8,16,20): block(x,10,2,2,'S')
+        block(0,15,4,2,'W'); block(22,15,4,2,'W')
+    elif stage%4 == 3:
+        for x in (0,4,8,16,20,24): block(x,11,2,3,'T')
+        block(11,7,4,2,'W')
+    elif stage%4 == 0:
+        for x in (0,4,8,16,20,24): block(x,12,2,2,'I')
+        block(8,6,2,2,'S'); block(16,6,2,2,'S')
+    # Eagle and its three-sided wall; ensure paths around player spawn are open.
+    for y in (23,24,25):
+        for x in (11,14): m[y][x]='B'
+    for x in range(11,15): m[23][x]='B'
+    for y in range(24,26):
+        for x in (12,13): m[y][x]='E'
+    for x in (0,12,24):
+        for yy in (0,1):
+            for xx in (x,x+1): m[yy][xx]=' '
+    for x in (8,16):
+        for yy in (24,25):
+            for xx in (x,x+1): m[yy][xx]=' '
+    return m
 
-def snap_axis(value):
-    """Snap a pixel center to the nearest tile center on its axis."""
-    return round((value - TILE_SIZE // 2) / TILE_SIZE) * TILE_SIZE + TILE_SIZE // 2
-
-
-def rect_for_center(x, y, size=TILE_SIZE):
-    """Build a Rect for an actor of given size centered at (x, y)."""
-    half = size // 2
-    return Rect(x - half, y - half, size, size)
-
-
-BULLET_SIZE = 16  # bullet sprites are 16x16
-
-
-def bullet_rect(b):
-    """Build a pygame.Rect for a 16x16 bullet centered at (b.x, b.y).
-
-    pgzero's Actor does not expose ``.rect`` directly, so we construct one
-    from the position. Used for collision tests against pygame.Rects.
-    """
-    half = BULLET_SIZE // 2
-    return Rect(int(b.x) - half, int(b.y) - half, BULLET_SIZE, BULLET_SIZE)
-
-
-# ----------------------------------------------------------------------
-# Bullet
-# ----------------------------------------------------------------------
-class Bullet(Actor):
-    def __init__(self, x, y, direction, owner, shooter=None):
-        super().__init__(DIR_BULLET_IMG[direction], (x, y))
-        self.direction = direction
-        self.owner = owner  # 'player' or 'enemy'
-        self.shooter = shooter  # 发射者，用于"每辆坦克同屏子弹数"限制
-        self.alive = True
-        dx, dy = DIR_VEC[direction]
-        self.vx = dx * BULLET_SPEED
-        self.vy = dy * BULLET_SPEED
-
-
-# ----------------------------------------------------------------------
-# Explosion
-# ----------------------------------------------------------------------
-class Explosion(Actor):
-    def __init__(self, x, y):
-        super().__init__('explosion', (x, y))
-        self.timer = 18  # frames
-
-    def update(self):
-        self.timer -= 1
-
-
-# ----------------------------------------------------------------------
-# Tank base class
-# ----------------------------------------------------------------------
-class Tank(Actor):
-    def __init__(self, kind, x, y, direction=UP):
-        super().__init__(DIR_TANK_IMG[kind][direction], (x, y))
-        self.kind = kind
-        self.direction = direction
-        self.alive = True
-        self.shoot_cooldown = 0
-        self.protection = 0  # frames of invulnerability
-
-    def set_direction(self, new_dir):
-        if new_dir == self.direction:
-            return
-        # Snap perpendicular axis to grid for clean corridor navigation
-        if new_dir in (UP, DOWN):
-            self.x = snap_axis(self.x)
-        else:
-            self.y = snap_axis(self.y)
-        self.direction = new_dir
-        self.image = DIR_TANK_IMG[self.kind][new_dir]
-
-    def can_occupy(self, x, y, game):
-        """判断坦克中心移动到 (x, y) 是否合法：边界、地形、基地、其他坦克。"""
-        rect = rect_for_center(x, y, TILE_SIZE - 2)
-        if (rect.left < 0 or rect.right > GAME_W or
-                rect.top < 0 or rect.bottom > GAME_H):
-            return False
-        for c, r in self._cells_under(rect):
-            if 0 <= c < GRID_W and 0 <= r < GRID_H:
-                if game.grid[r][c] in TANK_BLOCKING_TILES:
-                    return False
-        if rect.colliderect(game.base_rect):
-            return False
-        for tank in game.tanks:
-            if tank is self or not tank.alive:
-                continue
-            if rect.colliderect(rect_for_center(tank.x, tank.y, TILE_SIZE - 2)):
-                return False
-        return True
-
-    def try_move(self, dx, dy, game):
-        new_x = self.x + dx
-        new_y = self.y + dy
-        if not self.can_occupy(new_x, new_y, game):
-            return False
-        self.x = new_x
-        self.y = new_y
-        return True
-
-    def _cells_under(self, rect):
-        """Return list of cells overlapping the given rect."""
-        cells = set()
-        c0 = max(0, rect.left // TILE_SIZE)
-        c1 = min(GRID_W - 1, (rect.right - 1) // TILE_SIZE)
-        r0 = max(0, rect.top // TILE_SIZE)
-        r1 = min(GRID_H - 1, (rect.bottom - 1) // TILE_SIZE)
-        for r in range(r0, r1 + 1):
-            for c in range(c0, c1 + 1):
-                cells.add((c, r))
-        return cells
-
-    def shoot(self, game):
-        if self.shoot_cooldown > 0:
-            return
-        owner = 'player' if self.kind == 'player' else 'enemy'
-        # 玩家同屏只允许一发子弹；敌方每辆坦克只允许一发
-        for b in game.bullets:
-            if not b.alive:
-                continue
-            if owner == 'player' and b.owner == 'player':
-                return
-            if owner == 'enemy' and b.owner == 'enemy' and b.shooter is self:
-                return
-        dx, dy = DIR_VEC[self.direction]
-        bx = self.x + dx * (TILE_SIZE // 2)
-        by = self.y + dy * (TILE_SIZE // 2)
-        game.bullets.append(Bullet(bx, by, self.direction, owner, shooter=self))
-        self.shoot_cooldown = PLAYER_SHOOT_COOLDOWN if self.kind == 'player' \
-            else random.randint(ENEMY_SHOOT_COOLDOWN_MIN, ENEMY_SHOOT_COOLDOWN_MAX)
-        if self.kind == 'player':
-            try:
-                sounds.shoot.play()
-            except Exception:
-                pass
-
-
-# ----------------------------------------------------------------------
-# Player tank
-# ----------------------------------------------------------------------
-class PlayerTank(Tank):
-    def __init__(self, x, y):
-        super().__init__('player', x, y, UP)
-        self.lives = PLAYER_LIVES
-
-    def update(self, game):
-        if not self.alive:
-            return
-        self.shoot_cooldown = max(0, self.shoot_cooldown - 1)
-        self.protection = max(0, self.protection - 1)
-        # Movement input (priority: last pressed wins)
-        if keyboard.left or keyboard.a:
-            self.set_direction(LEFT)
-            self.try_move(-TANK_SPEED, 0, game)
-        elif keyboard.right or keyboard.d:
-            self.set_direction(RIGHT)
-            self.try_move(TANK_SPEED, 0, game)
-        elif keyboard.up or keyboard.w:
-            self.set_direction(UP)
-            self.try_move(0, -TANK_SPEED, game)
-        elif keyboard.down or keyboard.s:
-            self.set_direction(DOWN)
-            self.try_move(0, TANK_SPEED, game)
-        if keyboard.space:
-            self.shoot(game)
-
-
-# ----------------------------------------------------------------------
-# Enemy tank
-# ----------------------------------------------------------------------
-class EnemyTank(Tank):
-    def __init__(self, x, y):
-        super().__init__('enemy', x, y, DOWN)
-        self.dir_timer = random.randint(ENEMY_DIR_CHANGE_MIN, ENEMY_DIR_CHANGE_MAX)
-        self.shoot_cooldown = random.randint(ENEMY_SHOOT_COOLDOWN_MIN, ENEMY_SHOOT_COOLDOWN_MAX)
-        self.protection = 30
-        self.move_sound_timer = 0
-
-    def update(self, game):
-        if not self.alive:
-            return
-        self.shoot_cooldown = max(0, self.shoot_cooldown - 1)
-        self.protection = max(0, self.protection - 1)
-        self.dir_timer -= 1
-
-        if self.dir_timer <= 0:
-            self._pick_direction(game)
-            self.dir_timer = random.randint(ENEMY_DIR_CHANGE_MIN, ENEMY_DIR_CHANGE_MAX)
-
-        dx, dy = DIR_VEC[self.direction]
-        moved = self.try_move(dx * TANK_SPEED, dy * TANK_SPEED, game)
-        if not moved:
-            # Try to find another direction
-            self._pick_direction(game)
-        if self.shoot_cooldown == 0:
-            self.shoot(game)
-
-    def _pick_direction(self, game):
-        # 随机挑一个"下一步不会撞墙/基地/其他坦克"的方向
-        choices = [UP, DOWN, LEFT, RIGHT]
-        random.shuffle(choices)
-        for d in choices:
-            dx, dy = DIR_VEC[d]
-            if self.can_occupy(self.x + dx * TANK_SPEED,
-                               self.y + dy * TANK_SPEED, game):
-                self.set_direction(d)
-                return
-        self.set_direction(random.choice(choices))
-
-
-# ----------------------------------------------------------------------
-# Game controller
-# ----------------------------------------------------------------------
-class Game:
-    def __init__(self):
-        self.reset()
-
-    def reset(self):
-        self.grid = parse_level()
-        self.state = STATE_MENU
-        self.player = None
-        self.enemies = []
-        self.bullets = []
-        self.explosions = []
-        self.score = 0
-        self.high_score = getattr(self, 'high_score', 0)
-        self.enemies_remaining = TOTAL_ENEMIES
-        self.spawn_timer = 0
-        self.base_alive = True
-        self.base_rect = rect_for_center(*cell_to_pixel(*BASE_CELL))
-        self.menu_timer = 0
-        self.intro_delay = 0  # delay for "stage start" message
-        # Pre-place a destroyed-base marker
-        self._base_destroyed_pos = cell_to_pixel(*BASE_CELL)
-
+class Tank:
+    def __init__(self,x,y,side,kind=0,player=0,armored=False):
+        self.x=float(x); self.y=float(y); self.side=side; self.kind=kind; self.player=player
+        self.d=0 if side=='p' else 2; self.hp=4 if armored else 1
+        self.cool=0; self.turn=random.randint(25,90); self.inv=150 if side=='p' else 35
+        self.star=0; self.frame=0; self.moving=False; self.flash=False
+    def box(self,x=None,y=None): return pygame.Rect(round(self.x if x is None else x),round(self.y if y is None else y),16,16)
     @property
-    def tanks(self):
-        t = list(self.enemies)
-        if self.player and self.player.alive:
-            t.append(self.player)
-        return t
+    def speed(self): return (1.05 if self.side=='p' else [0.55,0.90,0.65,0.48][self.kind])
 
-    def start_game(self):
-        self.grid = parse_level()
-        # parse_level() 会重设 BASE_CELL，此处必须同步基地判定框
-        self.base_rect = rect_for_center(*cell_to_pixel(*BASE_CELL))
-        self._base_destroyed_pos = cell_to_pixel(*BASE_CELL)
-        self.bullets = []
-        self.explosions = []
-        self.enemies = []
-        self.score = 0
-        self.enemies_remaining = TOTAL_ENEMIES
-        self.spawn_timer = 60
-        self.base_alive = True
-        self.state = STATE_PLAYING
-        self.intro_delay = 90  # show "STAGE START" briefly
-        px, py = cell_to_pixel(*PLAYER_SPAWN)
-        self.player = PlayerTank(px, py)
-        self.player.protection = SPAWN_PROTECTION
-        # Initial enemy spawn
-        self._spawn_enemy()
-        self._spawn_enemy()
-        # Start music
-        try:
-            pygame.mixer.music.load('music/game_start.mp3')
-            pygame.mixer.music.play()
-        except Exception:
-            pass
+class Bullet:
+    def __init__(self,t):
+        dx,dy=DIRS[t.d]; self.x=t.x+8+dx*9; self.y=t.y+8+dy*9
+        self.d=t.d; self.side=t.side; self.owner=t
+        self.speed=3.2 if t.side=='p' and t.star>=1 else 2.5
+        self.power=2 if t.side=='p' and t.star>=3 else 1
+    def box(self): return pygame.Rect(round(self.x-2),round(self.y-2),4,4)
 
-    # ---- spawning ----
-    def _spawn_enemy(self):
-        if self.enemies_remaining <= 0:
-            return
-        if len(self.enemies) >= MAX_ENEMIES_ON_SCREEN:
-            return
-        # Choose a spawn point that isn't blocked by another tank
-        candidates = list(ENEMY_SPAWN_POINTS)
-        random.shuffle(candidates)
-        for (c, r) in candidates:
-            x, y = cell_to_pixel(c, r)
-            spawn_rect = rect_for_center(x, y, TILE_SIZE)
-            blocked = False
-            for t in self.tanks:
-                if spawn_rect.colliderect(rect_for_center(t.x, t.y, TILE_SIZE)):
-                    blocked = True
-                    break
-            if not blocked:
-                self.enemies.append(EnemyTank(x, y))
-                self.enemies_remaining -= 1
-                try:
-                    sounds.power_up_spawn.play()
-                except Exception:
-                    pass
-                return
+state='title'; menu=1; stage=1; players=[]; enemies=[]; bullets=[]; effects=[]
+levelmap=[]; remaining=20; spawned=0; spawn_timer=0; tick=0; score=[0,0]
+lives=[3,3]; player_count=1; gameover_timer=0; transition=0; freeze=0; shovel=0
+powerup=None; power_timer=0; base_alive=True; last_keys={}; stage_message=0
+hi_score=20000; kills=[[0]*4 for _ in range(2)]; title_idle=0; score_timer=0; demo_timer=0
 
-    # ---- main update ----
-    def update(self):
-        if self.state == STATE_PLAYING:
-            self._update_playing()
-        elif self.state == STATE_MENU:
-            self.menu_timer += 1
+KEYS=[{'up':pygame.K_w,'left':pygame.K_a,'down':pygame.K_s,'right':pygame.K_d,'fire':pygame.K_j},
+      {'up':pygame.K_UP,'left':pygame.K_LEFT,'down':pygame.K_DOWN,'right':pygame.K_RIGHT,'fire':pygame.K_RCTRL}]
+def down(key): return pygame.key.get_pressed()[key]
+def pressed(key):
+    v=down(key); old=last_keys.get(key,False); last_keys[key]=v
+    return v and not old
 
-    def _update_playing(self):
-        if self.intro_delay > 0:
-            self.intro_delay -= 1
-            # Allow minimal updates during intro
-            return
+def new_game(count):
+    global player_count,stage,lives,score,state
+    player_count=count; stage=1; lives=[3,3]; score=[0,0]; state='play'; start_stage()
 
-        # Update player
-        if self.player:
-            self.player.update(self)
-            if not self.player.alive:
-                if self.player.lives > 0:
-                    self._respawn_player()
-                else:
-                    self._end_game(STATE_GAME_OVER)
-            # 玩家死亡可能已触发结算，本帧不再推进世界
-            if self.state != STATE_PLAYING:
-                return
+def start_stage():
+    global levelmap,players,enemies,bullets,effects,remaining,spawned,spawn_timer,transition,freeze,shovel,powerup,base_alive,stage_message,kills
+    levelmap=make_map(stage); players=[]; enemies=[]; bullets=[]; effects=[]; kills=[[0]*4 for _ in range(2)]
+    remaining=20; spawned=0; spawn_timer=90; transition=0; freeze=0; shovel=0; powerup=None; base_alive=True; stage_message=120
+    for i in range(player_count):
+        if lives[i]>0: players.append(Tank(8*8 if i==0 else 16*8,24*8,'p',player=i))
 
-        # Update enemies
-        for e in self.enemies:
-            e.update(self)
+def cells(r):
+    for y in range(max(0,r.top//8), min(N-1,(r.bottom-1)//8)+1):
+        for x in range(max(0,r.left//8),min(N-1,(r.right-1)//8)+1): yield x,y
 
-        # Spawn enemies periodically
-        self.spawn_timer -= 1
-        if self.spawn_timer <= 0:
-            self._spawn_enemy()
-            self.spawn_timer = SPAWN_INTERVAL
+def blocked(t,x,y):
+    r=t.box(x,y)
+    if r.left<0 or r.top<0 or r.right>BOARD or r.bottom>BOARD: return True
+    if any(levelmap[cy][cx] in 'BSWE' for cx,cy in cells(r)): return True
+    return any(o is not t and r.colliderect(o.box()) for o in players+enemies)
 
-        # Update bullets（基地被毁会立即结算，剩余子弹不再推进）
-        for b in self.bullets:
-            if self.state != STATE_PLAYING:
-                break
-            self._update_bullet(b)
-        self.bullets = [b for b in self.bullets if b.alive]
+def move(t):
+    dx,dy=DIRS[t.d]; speed=t.speed
+    # Gentle alignment to the 8 pixel grid when changing corridors.
+    x,y=t.x+dx*speed,t.y+dy*speed
+    # Track animation follows a movement command, even when blocked.
+    t.frame += speed
+    if not blocked(t,x,y):
+        t.x=x; t.y=y; t.moving=True
+        return True
+    t.moving=False; return False
 
-        # Update explosions
-        for ex in self.explosions:
-            ex.update()
-        self.explosions = [e for e in self.explosions if e.timer > 0]
+def fire(t):
+    active=sum(b.owner is t for b in bullets)
+    limit=2 if t.side=='p' and t.star>=2 else 1
+    if t.cool<=0 and active<limit:
+        bullets.append(Bullet(t)); t.cool=18 if t.side=='p' else 65
 
-        # Remove dead enemies
-        self.enemies = [e for e in self.enemies if e.alive]
+def spawn_enemy():
+    global spawned,spawn_timer
+    positions=[0,96,192]; random.shuffle(positions)
+    for x in positions:
+        test=pygame.Rect(x,0,16,16)
+        if not any(test.colliderect(t.box()) for t in players+enemies):
+            seq=[0,0,1,0,2,0,1,3,0,2,1,3,0,1,2,3,0,1,2,3]
+            kind=seq[spawned]; t=Tank(x,0,'e',kind,armored=kind==3); t.flash=spawned in (3,10,17)
+            enemies.append(t); spawned+=1; spawn_timer=105; return
+    spawn_timer=20
 
-        # Win condition
-        if self.enemies_remaining == 0 and not self.enemies:
-            self._end_game(STATE_WIN)
+def explode(x,y): effects.append([x,y,18])
+def kill_player(t):
+    if t not in players: return
+    players.remove(t); explode(t.x,t.y); lives[t.player]-=1
+    if lives[t.player]>0:
+        n=Tank(64 if t.player==0 else 128,192,'p',player=t.player)
+        players.append(n)
 
-    def _update_bullet(self, b):
-        # Move step-by-step to catch thin walls
-        steps = BULLET_SPEED
-        step_x = b.vx / steps if steps else 0
-        step_y = b.vy / steps if steps else 0
-        for _ in range(int(steps)):
-            if not b.alive:
-                return
-            b.x += step_x
-            b.y += step_y
-            if b.x < 0 or b.x > GAME_W or b.y < 0 or b.y > GAME_H:
-                self._spawn_explosion(b.x, b.y)
-                b.alive = False
-                return
-            # Wall collision
-            col = int(b.x // TILE_SIZE)
-            row = int(b.y // TILE_SIZE)
-            if 0 <= col < GRID_W and 0 <= row < GRID_H:
-                t = self.grid[row][col]
-                if t == T_BRICK:
-                    self.grid[row][col] = T_EMPTY
-                    self._spawn_explosion(b.x, b.y)
-                    try:
-                        sounds.destroy_wall.play()
-                    except Exception:
-                        pass
-                    b.alive = False
-                    return
-                elif t == T_STEEL:
-                    self._spawn_explosion(b.x, b.y)
-                    try:
-                        sounds.bullet_hit_wall.play()
-                    except Exception:
-                        pass
-                    b.alive = False
-                    return
-            # Base collision
-            if self.base_alive and bullet_rect(b).colliderect(self.base_rect):
-                self.base_alive = False
-                self._spawn_explosion(*self._base_destroyed_pos)
-                try:
-                    sounds.player_explode.play()
-                except Exception:
-                    pass
-                b.alive = False
-                self._end_game(STATE_GAME_OVER)
-                return
-            # Tank collisions
-            for tank in self.tanks:
-                if not tank.alive:
-                    continue
-                if bullet_rect(b).colliderect(rect_for_center(tank.x, tank.y, TILE_SIZE - 4)):
-                    # Friendly fire skip
-                    if b.owner == 'player' and tank.kind == 'player':
-                        continue
-                    if b.owner == 'enemy' and tank.kind == 'enemy':
-                        continue
-                    if tank.protection > 0:
-                        # Bounced off a protected tank
-                        b.alive = False
-                        return
-                    tank.alive = False
-                    self._spawn_explosion(tank.x, tank.y)
-                    try:
-                        if tank.kind == 'player':
-                            sounds.player_explode.play()
-                        else:
-                            sounds.enemy_explode.play()
-                    except Exception:
-                        pass
-                    if tank.kind == 'enemy' and b.owner == 'player':
-                        self.score += 100
-                        if self.score > self.high_score:
-                            self.high_score = self.score
-                    b.alive = False
-                    return
-            # Bullet vs bullet
-            for other in self.bullets:
-                if other is b or not other.alive:
-                    continue
-                if bullet_rect(b).colliderect(bullet_rect(other)):
-                    b.alive = False
-                    other.alive = False
-                    return
+def destroy_enemy(t,owner=None):
+    global remaining,powerup,power_timer,hi_score
+    if t not in enemies: return
+    enemies.remove(t); remaining-=1; explode(t.x,t.y)
+    if owner and owner.side=='p':
+        score[owner.player]+=(t.kind+1)*100
+        kills[owner.player][t.kind]+=1
+        hi_score=max(hi_score,score[owner.player])
+    if t.flash:
+        powerup=[random.randrange(1,24)*8,random.randrange(2,22)*8,random.randrange(6)]; power_timer=600
 
-    # ---- helpers ----
-    def _spawn_explosion(self, x, y):
-        self.explosions.append(Explosion(x, y))
+def activate(t,kind):
+    global freeze,shovel,levelmap
+    if kind==0: t.inv=600                 # helmet
+    elif kind==1: freeze=600              # clock
+    elif kind==2:                        # shovel
+        shovel=900
+        for y in (23,24,25):
+            for x in (11,14): levelmap[y][x]='S'
+        for x in range(11,15): levelmap[23][x]='S'
+    elif kind==3: t.star=min(3,t.star+1)  # star
+    elif kind==4:                        # grenade
+        for e in enemies[:]: destroy_enemy(e,t)
+    else: lives[t.player]+=1              # tank
 
-    def _respawn_player(self):
-        self.player.lives -= 1
-        if self.player.lives <= 0:
-            self.player = None
-            self._end_game(STATE_GAME_OVER)
-            return
-        px, py = cell_to_pixel(*PLAYER_SPAWN)
-        self.player.x, self.player.y = px, py
-        self.player.direction = UP
-        self.player.image = DIR_TANK_IMG['player'][UP]
-        self.player.alive = True
-        self.player.protection = SPAWN_PROTECTION
-        self.player.shoot_cooldown = PLAYER_SHOOT_COOLDOWN
-        try:
-            sounds.consume_extra_life.play()
-        except Exception:
-            pass
+def update_bullets():
+    global base_alive
+    for b in bullets[:]:
+        if b not in bullets: continue
+        dx,dy=DIRS[b.d]; removed=False
+        for _ in range(math.ceil(b.speed)):
+            b.x+=dx*b.speed/math.ceil(b.speed); b.y+=dy*b.speed/math.ceil(b.speed); r=b.box()
+            if r.right<=0 or r.left>=BOARD or r.bottom<=0 or r.top>=BOARD: removed=True; break
+            for other in bullets[:]:
+                if other is not b and other.side!=b.side and r.colliderect(other.box()):
+                    if other in bullets: bullets.remove(other)
+                    removed=True; break
+            if removed: break
+            hits=[(x,y) for x,y in cells(r) if levelmap[y][x] in 'BSE']
+            if hits:
+                for x,y in hits:
+                    tile=levelmap[y][x]
+                    if tile=='B' or (tile=='S' and b.power==2): levelmap[y][x]=' '
+                    if tile=='E': base_alive=False
+                explode(b.x-4,b.y-4); removed=True; break
+            targets=enemies[:] if b.side=='p' else players[:]
+            for t in targets:
+                if r.colliderect(t.box()):
+                    if t.inv<=0:
+                        t.hp-=1
+                        if t.side=='e' and t.hp<=0: destroy_enemy(t,b.owner)
+                        elif t.side=='p': kill_player(t)
+                    removed=True; break
+            if removed: break
+        if removed and b in bullets: bullets.remove(b)
 
-    def _end_game(self, state):
-        if self.state == state:
-            return
-        self.state = state
-        try:
-            pygame.mixer.music.stop()
-        except Exception:
-            pass
-
-    # ---- drawing ----
-    def draw(self):
-        screen.fill(BLACK)
-        if self.state == STATE_MENU:
-            self._draw_menu()
-        elif self.state in (STATE_PLAYING, STATE_PAUSED, STATE_GAME_OVER, STATE_WIN):
-            self._draw_world()
-            self._draw_hud()
-            if self.state == STATE_PAUSED:
-                self._draw_overlay('PAUSED', 'Press P to resume')
-            elif self.state == STATE_GAME_OVER:
-                self._draw_overlay('GAME OVER', 'Press ENTER to restart')
-            elif self.state == STATE_WIN:
-                self._draw_overlay('VICTORY!', 'Press ENTER to play again')
-            elif self.state == STATE_PLAYING and self.intro_delay > 0:
-                self._draw_overlay('STAGE 1', 'Get Ready!')
-
-    def _draw_world(self):
-        # Subtle battlefield background
-        screen.surface.fill((10, 10, 10), (0, 0, GAME_W, GAME_H))
-        # Draw tiles (grass drawn last so tanks appear under it)
-        grass_cells = []
-        for r in range(GRID_H):
-            for c in range(GRID_W):
-                t = self.grid[r][c]
-                x, y = cell_to_pixel(c, r)
-                if t == T_BRICK:
-                    screen.blit('tile_brick', (x - TILE_SIZE // 2, y - TILE_SIZE // 2))
-                elif t == T_STEEL:
-                    screen.blit('tile_steel', (x - TILE_SIZE // 2, y - TILE_SIZE // 2))
-                elif t == T_WATER:
-                    screen.blit('tile_water', (x - TILE_SIZE // 2, y - TILE_SIZE // 2))
-                elif t == T_GRASS:
-                    grass_cells.append((x, y))
-        # Base
-        bx, by = cell_to_pixel(*BASE_CELL)
-        if self.base_alive:
-            screen.blit('base', (bx - TILE_SIZE // 2, by - TILE_SIZE // 2))
-        else:
-            screen.blit('base_destroyed', (bx - TILE_SIZE // 2, by - TILE_SIZE // 2))
-        # Tanks
-        for tank in self.tanks:
-            if not tank.alive:
-                continue
-            if tank.protection > 0 and (tank.protection // 4) % 2 == 0:
-                # Flicker during protection
-                continue
-            tank.draw()
-        # Bullets
-        for b in self.bullets:
-            if b.alive:
-                b.draw()
-        # Explosions
-        for ex in self.explosions:
-            ex.draw()
-        # Grass last (covers tanks)
-        for (x, y) in grass_cells:
-            screen.blit('tile_grass', (x - TILE_SIZE // 2, y - TILE_SIZE // 2))
-
-    def _draw_hud(self):
-        hud_x = GAME_W
-        screen.surface.fill(HUD_BG, (hud_x, 0, HUD_W, HEIGHT))
-        pygame.draw.rect(screen.surface, HUD_BORDER,
-                         (hud_x, 0, HUD_W, HEIGHT), 2)
-        cx = hud_x + HUD_W // 2
-
-        # Score
-        self._hud_label('SCORE', cx, 18)
-        self._hud_value(str(self.score).zfill(4), cx, 36, YELLOW)
-        # High score
-        self._hud_label('HI-SCORE', cx, 70)
-        self._hud_value(str(self.high_score).zfill(4), cx, 88, ORANGE)
-
-        # Enemies remaining
-        self._hud_label('ENEMIES', cx, 130)
-        remaining = self.enemies_remaining + len(self.enemies)
-        # Draw small tank icons (max 20, in a 2-col grid)
-        # 列坐标与 14px 行距都是按 12px 图标设计的，直接贴 32px 原图会互相
-        # 重叠，因此缩放到 12x12 并缓存，避免每帧重复缩放
-        if not hasattr(self, '_enemy_icon_surf'):
-            src = pygame.image.load('images/tank_basic_down.png').convert_alpha()
-            self._enemy_icon_surf = pygame.transform.smoothscale(src, (12, 12))
-        col_x_left = hud_x + 12
-        col_x_right = hud_x + HUD_W - 12 - 12
-        for i in range(min(remaining, 20)):
-            col = i % 2
-            row = i // 2
-            ix = col_x_left if col == 0 else col_x_right
-            iy = 150 + row * 14
-            screen.surface.blit(self._enemy_icon_surf, (ix, iy))
-
-        # Lives (player tank icon + count)
-        lives_y = HEIGHT - 70
-        self._hud_label('LIVES', cx, lives_y)
-        if self.player:
-            screen.blit('tank_player_up', (col_x_left, lives_y + 18))
-            self._hud_value('x{}'.format(self.player.lives),
-                            col_x_right + 12, lives_y + 34, GREEN)
-
-        # State hint at bottom
-        if self.state == STATE_PLAYING:
-            self._hud_label('P : PAUSE', cx, HEIGHT - 18)
-
-    def _hud_label(self, text, cx, y, color=LIGHT_GRAY):
-        screen.draw.text(text, centerx=cx, top=y,
-                         fontsize=12, color=color)
-        pygame.draw.line(screen.surface, HUD_BORDER,
-                         (cx - 28, y + 16), (cx + 28, y + 16), 1)
-
-    def _hud_value(self, text, cx, y, color=YELLOW):
-        screen.draw.text(text, centerx=cx, top=y,
-                         fontsize=18, color=color)
-
-    def _draw_menu(self):
-        # 标题图限制在 320x200 区域内等比缩放并缓存，下方空间留给文字，
-        # 避免原图放大到 300px 高后与文字重叠
-        if not hasattr(self, '_title_surf'):
-            try:
-                src = pygame.image.load('images/screen_title.png').convert_alpha()
-                w, h = src.get_size()
-                scale = min(320 / w, 200 / h)
-                size = (max(1, int(w * scale)), max(1, int(h * scale)))
-                self._title_surf = pygame.transform.smoothscale(src, size)
-            except Exception:
-                self._title_surf = None
-        if self._title_surf is not None:
-            rect = self._title_surf.get_rect(midtop=(WIDTH // 2, 12))
-            screen.surface.blit(self._title_surf, rect)
-        else:
-            # 标题图缺失时退化为纯文字标题
-            screen.draw.text('TANK BATTLE', centerx=WIDTH // 2, top=80,
-                             fontsize=42, color=YELLOW, owidth=2, ocolor=BLACK)
-        screen.draw.text('A Pygame Zero Battle City Clone',
-                         centerx=WIDTH // 2, top=224, fontsize=14, color=LIGHT_GRAY)
-        # Blinking start prompt
-        if (self.menu_timer // 30) % 2 == 0:
-            screen.draw.text('PRESS ENTER TO START',
-                             centerx=WIDTH // 2, top=268,
-                             fontsize=22, color=WHITE)
-        # Controls
-        screen.draw.text('ARROWS / WASD  -  MOVE',
-                         centerx=WIDTH // 2, top=335, fontsize=13, color=GRAY)
-        screen.draw.text('SPACE  -  FIRE',
-                         centerx=WIDTH // 2, top=355, fontsize=13, color=GRAY)
-        screen.draw.text('P  -  PAUSE     ESC  -  MENU',
-                         centerx=WIDTH // 2, top=375, fontsize=13, color=GRAY)
-
-    def _draw_overlay(self, title, subtitle):
-        # Dim background
-        overlay = pygame.Surface((GAME_W, HEIGHT), pygame.SRCALPHA)
-        overlay.fill((0, 0, 0, 140))
-        screen.surface.blit(overlay, (0, 0))
-        screen.draw.text(title, centerx=GAME_W // 2,
-                         centery=HEIGHT // 2 - 20,
-                         fontsize=44, color=YELLOW,
-                         owidth=2, ocolor=BLACK)
-        if subtitle:
-            screen.draw.text(subtitle, centerx=GAME_W // 2,
-                             top=HEIGHT // 2 + 20,
-                             fontsize=18, color=WHITE)
-
-
-# ----------------------------------------------------------------------
-# Global game instance
-# ----------------------------------------------------------------------
-game = Game()
-
-
-# ----------------------------------------------------------------------
-# Pygame Zero hooks
-# ----------------------------------------------------------------------
 def update():
-    game.update()
+    global state,menu,tick,spawn_timer,transition,stage,freeze,shovel,powerup,power_timer,gameover_timer,stage_message,title_idle,score_timer,demo_timer
+    tick+=1
+    if state=='title':
+        title_idle+=1
+        if pressed(pygame.K_UP) or pressed(pygame.K_DOWN): menu=3-menu; title_idle=0
+        if pressed(pygame.K_1): title_idle=0; new_game(1)
+        elif pressed(pygame.K_2): title_idle=0; new_game(2)
+        elif pressed(pygame.K_RETURN): title_idle=0; new_game(menu)
+        elif title_idle>=900: state='demo'; demo_timer=600; title_idle=0
+        return
+    if state=='demo':
+        demo_timer-=1
+        if demo_timer<=0 or pressed(pygame.K_RETURN) or pressed(pygame.K_ESCAPE): state='title'; title_idle=0
+        return
+    if state=='score':
+        score_timer-=1
+        if score_timer<=0 or pressed(pygame.K_RETURN):
+            stage+=1; state='play'; start_stage()
+        return
+    if state=='over':
+        gameover_timer-=1
+        if gameover_timer<=0 or pressed(pygame.K_RETURN): state='title'; title_idle=0
+        return
+    if pressed(pygame.K_ESCAPE): state='title'; return
+    if pressed(pygame.K_p): state='pause' if state=='play' else 'play'
+    if state=='pause': return
+    if stage_message>0: stage_message-=1; return
+    if freeze>0: freeze-=1
+    if shovel>0:
+        shovel-=1
+        if shovel==0:
+            for y in (23,24,25):
+                for x in (11,14):
+                    if levelmap[y][x]=='S': levelmap[y][x]='B'
+            for x in range(11,15):
+                if levelmap[23][x]=='S': levelmap[23][x]='B'
+    if powerup:
+        power_timer-=1
+        if power_timer<=0: powerup=None
+    for t in players[:]:
+        t.inv=max(0,t.inv-1); t.cool=max(0,t.cool-1); t.moving=False
+        k=KEYS[t.player]
+        for name,d in [('up',0),('left',1),('down',2),('right',3)]:
+            if down(k[name]):
+                if t.d!=d:
+                    if d in (0,2): t.x=round(t.x/8)*8
+                    else: t.y=round(t.y/8)*8
+                t.d=d; move(t); break
+        if down(k['fire']): fire(t)
+        if powerup and t.box().colliderect(pygame.Rect(powerup[0],powerup[1],16,16)):
+            activate(t,powerup[2]); powerup=None
+    if spawned<20 and len(enemies)<4:
+        spawn_timer-=1
+        if spawn_timer<=0: spawn_enemy()
+    for t in enemies[:]:
+        t.inv=max(0,t.inv-1); t.cool=max(0,t.cool-1)
+        if freeze: continue
+        t.turn-=1
+        if t.turn<=0:
+            t.d=random.choices([0,1,2,3],[1,2,5,2])[0]; t.turn=random.randint(25,100)
+        if not move(t):
+            t.d=random.randrange(4); t.turn=random.randint(20,70)
+        if random.random()<0.025: fire(t)
+    update_bullets()
+    for e in effects[:]:
+        e[2]-=1
+        if e[2]<=0: effects.remove(e)
+    if not base_alive or not players:
+        state='over'; gameover_timer=240
+    elif remaining==0:
+        transition+=1
+        if transition>150: state='score'; score_timer=420
 
+def draw_title():
+    # Reference art is displayed at twice its source size on the logical canvas.
+    screen.surface.blit(reference_screens['title'], (0,0))
+    # Replace the printed score and the selection cursor with live values.
+    pygame.draw.rect(screen.surface, BLACK, (26,42,310,24))
+    text('1-  %06d  HI- %06d' % (score[0], hi_score), 34, 47, 19)
+    pygame.draw.rect(screen.surface, BLACK, (124,260,36,76))
+    screen.surface.blit(tanks['p1',0,3,(tick//16)%2],(128,264+(menu-1)*32))
+
+def draw_score():
+    screen.fill(BLACK)
+    text('HI-SCORE', 130, 47, 20, (220,70,43))
+    text('%06d' % hi_score, 300, 47, 20, (245,184,48))
+    text('STAGE  %d' % stage, 190, 79, 19)
+    text('1-PLAYER', 50, 112, 19, (220,70,43))
+    text('%d' % score[0], 155, 145, 19, (245,184,48))
+    if player_count==2:
+        text('2P %d' % score[1], 315, 145, 16, (245,184,48))
+    for kind in range(4):
+        y=190+kind*48
+        text('%d PTS' % (kills[0][kind]*(kind+1)*100), 96, y, 18)
+        text('%d' % kills[0][kind], 210, y, 18)
+        text('<', 229, y, 18)
+        screen.surface.blit(tanks['enemy',kind,0,0], (244,y-3))
+        if player_count==2:
+            text('%d' % kills[1][kind], 290, y, 18)
+    pygame.draw.line(screen.surface, WHITE, (185,365), (320,365), 2)
+    text('TOTAL  %d' % sum(kills[0]), 96, 373, 18)
+    if player_count==2: text('%d' % sum(kills[1]), 290, 373, 18)
+
+def draw_sidebar():
+    # Crop the tiny original-style sidebar symbols from the supplied demo image.
+    ref = reference_screens['demo']
+    def symbol(source, pos):
+        x,y,w,h = source
+        screen.surface.blit(ref, pos, pygame.Rect(x*2,y*2,w*2,h*2))
+    for i in range(max(0, 20-spawned)):
+        symbol((232,25,8,7), (464+(i%2)*16, 50+(i//2)*16))
+    symbol((232,136,16,8), (464,272))
+    symbol((232,144,8,8), (464,288))
+    text(str(max(0,lives[0]-1)), 480, 288, 24, BLACK)
+    if player_count == 2:
+        symbol((232,160,16,8), (464,320))
+        symbol((232,168,8,8), (464,336))
+        text(str(max(0,lives[1]-1)), 480, 336, 24, BLACK)
+    symbol((232,184,16,15), (464,368))
+    text(str(stage), 464, 400, 24, BLACK)
+
+def draw_scene():
+    screen.fill((102,102,102))
+    if state=='title':
+        draw_title()
+        return
+    if state=='demo':
+        screen.surface.blit(reference_screens['demo'], (0,0))
+        return
+    if state=='over':
+        screen.surface.blit(reference_screens['gameover'], (0,0))
+        return
+    if state=='score':
+        draw_score()
+        return
+    pygame.draw.rect(screen.surface,BLACK,(OX,OY,BOARD*S,BOARD*S))
+    for y,row in enumerate(levelmap):
+        for x,c in enumerate(row):
+            if c=='B': blit(brick,x*8,y*8)
+            elif c=='S': blit(steel,x*8,y*8)
+            elif c=='W': blit(water[(tick//20)%2],x*8,y*8)
+            elif c=='I': blit(ice,x*8,y*8)
+    blit(eagle,12*8,24*8)
+    if not base_alive: pygame.draw.line(screen.surface,(255,80,50),(OX+192,OY+384),(OX+224,OY+416),4)
+    for t in players+enemies:
+        color=('p1' if t.player==0 else 'p2') if t.side=='p' else ('red' if t.flash and (tick//8)%2 else 'enemy')
+        typ=min(3,t.star if t.side=='p' else t.kind)
+        blit(tanks[color,typ,t.d,int(t.frame / 3) % 2],t.x,t.y)
+        if t.inv>0 and (tick//5)%2: pygame.draw.circle(screen.surface,(190,190,255),(round(OX+(t.x+8)*2),round(OY+(t.y+8)*2)),18,2)
+    if powerup and (power_timer>120 or (tick//8)%2): blit(bonusicons[powerup[2]],powerup[0],powerup[1])
+    for b in bullets: pygame.draw.rect(screen.surface,(240,240,240),rect(b.x-2,b.y-2,4,4))
+    for x,y,n in effects:
+        pygame.draw.circle(screen.surface,(255,220,150),(int(OX+(x+8)*2),int(OY+(y+8)*2)),max(2,int((19-n)*.8)),2)
+    for y,row in enumerate(levelmap):
+        for x,c in enumerate(row):
+            if c=='T': blit(tree,x*8,y*8)
+    draw_sidebar()
+    text('1P %06d'%score[0],35,5,18,WHITE)
+    if player_count==2: text('2P %06d'%score[1],210,5,18,WHITE)
+    if stage_message: text('STAGE %d'%stage,180,218,42,WHITE)
+    elif state=='pause': text('PAUSE',190,218,42,(255,150,100))
+    elif state=='over': text('GAME OVER',150,218,42,(255,80,60))
+    elif remaining==0: text('STAGE CLEAR',135,218,36,WHITE)
 
 def draw():
-    game.draw()
-
-
-def on_key_down(key):
-    if game.state == STATE_MENU:
-        if key == keys.RETURN:
-            game.start_game()
-        return
-    if game.state == STATE_PLAYING:
-        if key == keys.P:
-            game.state = STATE_PAUSED
-        elif key == keys.ESCAPE:
-            game.state = STATE_MENU
-            game.menu_timer = 0
-        return
-    if game.state == STATE_PAUSED:
-        if key == keys.P:
-            game.state = STATE_PLAYING
-        elif key == keys.ESCAPE:
-            game.state = STATE_MENU
-            game.menu_timer = 0
-        return
-    if game.state in (STATE_GAME_OVER, STATE_WIN):
-        if key == keys.RETURN:
-            game.start_game()
-        elif key == keys.ESCAPE:
-            game.reset()
-            game.menu_timer = 0
-        return
-
+    # Draw at the original logical resolution, then enlarge the whole frame
+    # with nearest-neighbour scaling to preserve crisp pixel art.
+    display_surface = screen.surface
+    screen.surface = canvas
+    try:
+        draw_scene()
+    finally:
+        screen.surface = display_surface
+    pygame.transform.scale(canvas, (WIDTH, HEIGHT), display_surface)
 
 pgzrun.go()

@@ -62,7 +62,7 @@ if errorlevel 1 (
 rem 4) Run with "python -m pgzero" instead of pgzrun.exe: the exe launcher
 rem    embeds an absolute interpreter path and breaks when the project is moved.
 echo Starting Battle City...
-"%PYTHON%" -m pgzero "main.py"
+"%PYTHON%" "main.py"
 set "RC=%ERRORLEVEL%"
 
 if not "%RC%"=="0" (
