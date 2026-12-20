@@ -48,7 +48,7 @@ def blit(s,x,y): screen.surface.blit(s,(round(OX+x*S),round(OY+y*S)))
 
 # Atlas is arranged in 16-pixel cells: direction pairs, with two animation frames.
 tanks={}
-for color,base in [('p1',(0,0)),('p2',(0,128)),('enemy',(128,0)),('red',(128,128))]:
+for color,base in [('p1',(0,0)),('p2',(0,128)),('enemy',(128,64)),('red',(128,128))]:
     for typ in range(4):
         for d in range(4):
             for frame in range(2):
