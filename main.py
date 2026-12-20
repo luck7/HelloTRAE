@@ -336,26 +336,37 @@ def update():
     if powerup:
         power_timer-=1
         if power_timer<=0: powerup=None
+    moving=False
     for t in players[:]:
-        t.inv=max(0,t.inv-1); t.cool=max(0,t.cool-1); t.moving=False
+        t.inv=max(0,t.inv-1); t.cool=max(0,t.cool-1)
         k=KEYS[t.player]
         for name,d in [('up',0),('left',1),('down',2),('right',3)]:
             if down(k[name]):
                 if t.d!=d:
                     if d in (0,2): t.x=round(t.x/8)*8
                     else: t.y=round(t.y/8)*8
-                t.d=d; move(t); break
+                t.d=d
+                move(t)
+                moving=True
+                break
         if down(k['fire']): fire(t)
         if powerup and t.box().colliderect(pygame.Rect(powerup[0],powerup[1],16,16)):
             activate(t,powerup[2],powerup[0]+8,powerup[1]+8); powerup=None
+    if moving:
+        if sounds.player_move.get_num_channels() == 0:
+            sounds.player_move.play()
+    else:
+        sounds.player_move.stop()
     if spawned<20 and len(enemies)<4:
         spawn_timer-=1
         if spawn_timer<=0: spawn_enemy()
+    enemy_active=False
     for t in enemies[:]:
         t.inv=max(0,t.inv-1); t.cool=max(0,t.cool-1)
         if t.spawn_ticks>0:
             t.spawn_ticks-=1
             continue
+        enemy_active=True
         if freeze: continue
         t.turn-=1
         if t.turn<=0:
@@ -363,6 +374,11 @@ def update():
         if not move(t):
             t.d=random.randrange(4); t.turn=random.randint(20,70)
         if random.random()<0.025: fire(t)
+    if enemy_active:
+        if sounds.enemy_move.get_num_channels() == 0:
+            sounds.enemy_move.play(loops=-1)
+    else:
+        sounds.enemy_move.stop()
     update_bullets()
     for e in effects[:]:
         e[2]-=1
