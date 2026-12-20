@@ -58,6 +58,7 @@ water=[sprite(256+i*8,32,8,8,False) for i in range(2)]
 tree=sprite(272,32,8,8,True); ice=sprite(288,32,8,8,False)
 eagle=sprite(304,32,16,16); flag=sprite(320,32,16,16)
 bonusicons=[sprite(256+i*16,112,16,16) for i in range(6)]
+score_sprites=[sprite(288+i*16,160,16,16) for i in range(5)]
 # Bullet sprites in sprite.png are ordered as up, left, down, right (matches DIRS)
 bulletsprites=[sprite(320+i*8,100,8,8) for i in range(4)]
 bullet_explosions=[sprite(256+i*16,128,16,16) for i in range(3)]
@@ -125,7 +126,7 @@ class Bullet:
 state='title'; menu=1; stage=1; players=[]; enemies=[]; bullets=[]; effects=[]
 levelmap=[]; remaining=20; spawned=0; spawn_timer=0; tick=0; score=[0,0]
 lives=[3,3]; player_count=1; gameover_timer=0; transition=0; freeze=0; shovel=0
-powerup=None; power_timer=0; base_alive=True; last_keys={}; stage_message=0
+powerup=None; power_timer=0; base_alive=True; last_keys={}; stage_message=0; scores=[]
 hi_score=20000; kills=[[0]*4 for _ in range(2)]; title_idle=0; score_timer=0; demo_timer=0; intro_open=0; intro_timer=0
 
 KEYS=[{'up':pygame.K_w,'left':pygame.K_a,'down':pygame.K_s,'right':pygame.K_d,'fire':pygame.K_j},
@@ -142,7 +143,7 @@ def new_game(count):
 def start_stage():
     global levelmap,players,enemies,bullets,effects,remaining,spawned,spawn_timer,transition,freeze,shovel,powerup,base_alive,stage_message,kills
     levelmap=make_map(stage); players=[]; enemies=[]; bullets=[]; effects=[]; kills=[[0]*4 for _ in range(2)]
-    remaining=20; spawned=0; spawn_timer=90; transition=0; freeze=0; shovel=0; powerup=None; base_alive=True; stage_message=120
+    remaining=20; spawned=0; spawn_timer=90; transition=0; freeze=0; shovel=0; powerup=None; base_alive=True; stage_message=120; scores=[]
     for i in range(player_count):
         if lives[i]>0: players.append(Tank(8*8 if i==0 else 16*8,24*8,'p',player=i))
 
@@ -194,7 +195,7 @@ def kill_player(t):
         players.append(n)
 
 def destroy_enemy(t,owner=None,play_sound=True):
-    global remaining,powerup,power_timer,hi_score
+    global remaining,powerup,power_timer,hi_score,scores
     if t not in enemies: return
     enemies.remove(t); remaining-=1; explode(t.x-8,t.y-8,'big')
     if play_sound: sounds.enemy_explode.play()
@@ -202,11 +203,15 @@ def destroy_enemy(t,owner=None,play_sound=True):
         score[owner.player]+=(t.kind+1)*100
         kills[owner.player][t.kind]+=1
         hi_score=max(hi_score,score[owner.player])
+        scores.append([t.x+8,t.y+8,t.kind,60])
     if t.flash:
+        sounds.power_up_spawn.play()
         powerup=[random.randrange(1,24)*8,random.randrange(2,22)*8,random.randrange(6)]; power_timer=600
 
-def activate(t,kind):
-    global freeze,shovel,levelmap
+def activate(t,kind,x=None,y=None):
+    global freeze,shovel,levelmap,scores
+    if x is None: x=t.x+8
+    if y is None: y=t.y+8
     if kind==0: t.inv=600                 # helmet
     elif kind==1: freeze=600              # clock
     elif kind==2:                        # shovel
@@ -219,7 +224,13 @@ def activate(t,kind):
         targets=enemies[:]
         for e in targets: destroy_enemy(e,t,play_sound=False)
         if targets: sounds.enemy_explode.play()
-    else: lives[t.player]+=1              # tank
+    else:                                # tank
+        lives[t.player]+=1
+    if kind==5:
+        sounds.consume_extra_life.play()
+    else:
+        sounds.consume_power_up.play()
+    scores.append([x,y,4,60])
 
 def update_bullets():
     global base_alive
@@ -335,8 +346,8 @@ def update():
                     else: t.y=round(t.y/8)*8
                 t.d=d; move(t); break
         if down(k['fire']): fire(t)
-        if powerup and t.box().colliderect(pygame.Rect(powerup[0],powerup[1],16,16)):
-            activate(t,powerup[2]); powerup=None
+        if powerup and t.box().colliderect(pygame.Rect(powerup[0]-8,powerup[1]-8,16,16)):
+            activate(t,powerup[2],powerup[0],powerup[1]); powerup=None
     if spawned<20 and len(enemies)<4:
         spawn_timer-=1
         if spawn_timer<=0: spawn_enemy()
@@ -356,6 +367,9 @@ def update():
     for e in effects[:]:
         e[2]-=1
         if e[2]<=0: effects.remove(e)
+    for s in scores[:]:
+        s[3]-=1
+        if s[3]<=0: scores.remove(s)
     if not base_alive or not players:
         state='over'; gameover_timer=240
     elif remaining==0:
@@ -442,7 +456,6 @@ def draw_scene():
         typ=min(3,t.star if t.side=='p' else t.kind)
         blit(tanks[color,typ,t.d,int(t.frame / 3) % 2],t.x,t.y)
         if t.side=='p' and t.inv>0: blit(shield[(tick//8)%2],t.x,t.y)
-    if powerup and (power_timer>120 or (tick//8)%2): blit(bonusicons[powerup[2]],powerup[0],powerup[1])
     for b in bullets: blit(bulletsprites[b.d], b.x-4, b.y-4)
     for x,y,n,kind in effects:
         if kind=='big':
@@ -451,9 +464,12 @@ def draw_scene():
         else:
             frame = min(2, (18-n) // 3)  # 0..2 over the effect lifetime
             blit(bullet_explosions[frame], x, y)
+    for sx,sy,svalue,stimer in scores:
+        blit(score_sprites[svalue],sx-8,sy-8)
     for y,row in enumerate(levelmap):
         for x,c in enumerate(row):
             if c=='T': blit(tree,x*8,y*8)
+    if powerup and (tick//8)%2 == 0: blit(bonusicons[powerup[2]],powerup[0]-8,powerup[1]-8)
     draw_sidebar()
     text('1P %06d'%score[0],35,5,18,WHITE)
     if player_count==2: text('2P %06d'%score[1],210,5,18,WHITE)
