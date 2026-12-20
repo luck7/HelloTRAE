@@ -126,7 +126,7 @@ state='title'; menu=1; stage=1; players=[]; enemies=[]; bullets=[]; effects=[]
 levelmap=[]; remaining=20; spawned=0; spawn_timer=0; tick=0; score=[0,0]
 lives=[3,3]; player_count=1; gameover_timer=0; transition=0; freeze=0; shovel=0
 powerup=None; power_timer=0; base_alive=True; last_keys={}; stage_message=0
-hi_score=20000; kills=[[0]*4 for _ in range(2)]; title_idle=0; score_timer=0; demo_timer=0
+hi_score=20000; kills=[[0]*4 for _ in range(2)]; title_idle=0; score_timer=0; demo_timer=0; intro_open=0; intro_timer=0
 
 KEYS=[{'up':pygame.K_w,'left':pygame.K_a,'down':pygame.K_s,'right':pygame.K_d,'fire':pygame.K_j},
       {'up':pygame.K_UP,'left':pygame.K_LEFT,'down':pygame.K_DOWN,'right':pygame.K_RIGHT,'fire':pygame.K_RCTRL}]
@@ -136,8 +136,8 @@ def pressed(key):
     return v and not old
 
 def new_game(count):
-    global player_count,stage,lives,score,state
-    player_count=count; stage=1; lives=[3,3]; score=[0,0]; state='play'; start_stage()
+    global player_count,stage,lives,score,state,intro_open,intro_timer
+    player_count=count; stage=1; lives=[3,3]; score=[0,0]; state='intro'; intro_open=0; intro_timer=0; start_stage(); sounds.game_start.play()
 
 def start_stage():
     global levelmap,players,enemies,bullets,effects,remaining,spawned,spawn_timer,transition,freeze,shovel,powerup,base_alive,stage_message,kills
@@ -273,7 +273,7 @@ def update_bullets():
         if removed and b in bullets: bullets.remove(b)
 
 def update():
-    global state,menu,tick,spawn_timer,transition,stage,freeze,shovel,powerup,power_timer,gameover_timer,stage_message,title_idle,score_timer,demo_timer
+    global state,menu,tick,spawn_timer,transition,stage,freeze,shovel,powerup,power_timer,gameover_timer,stage_message,title_idle,score_timer,demo_timer,intro_open,intro_timer
     tick+=1
     if state=='title':
         title_idle+=1
@@ -290,15 +290,28 @@ def update():
     if state=='score':
         score_timer-=1
         if score_timer<=0 or pressed(pygame.K_RETURN):
-            stage+=1; state='play'; start_stage()
+            stage+=1; state='intro'; intro_open=0; intro_timer=0; start_stage(); sounds.game_start.play()
         return
     if state=='over':
         gameover_timer-=1
         if gameover_timer<=0 or pressed(pygame.K_RETURN): state='title'; title_idle=0
         return
+    if state=='intro':
+        intro_timer += 1
+        if intro_timer < 120:
+            intro_open = 0
+        elif intro_timer < 180:
+            intro_open = int(LOGICAL_HEIGHT//2 * (intro_timer - 120) / 60)
+        else:
+            state='play'
+        return
     if pressed(pygame.K_ESCAPE): state='title'; return
-    if pressed(pygame.K_p): state='pause' if state=='play' else 'play'
-    if state=='pause': return
+    if pressed(pygame.K_p):
+        if state == 'play':
+            state = 'pause'; sounds.pause.play()
+        elif state == 'pause':
+            state = 'play'
+    if state == 'pause': return
     if stage_message>0: stage_message-=1; return
     if freeze>0: freeze-=1
     if shovel>0:
@@ -444,10 +457,15 @@ def draw_scene():
     draw_sidebar()
     text('1P %06d'%score[0],35,5,18,WHITE)
     if player_count==2: text('2P %06d'%score[1],210,5,18,WHITE)
-    if stage_message: text('STAGE %d'%stage,180,218,42,WHITE)
-    elif state=='pause': text('PAUSE',190,218,42,(255,150,100))
+    if state=='pause' and (tick//20)%2==0: text('PAUSE',185,220,42,(255,0,0))
     elif state=='over': text('GAME OVER',150,218,42,(255,80,60))
     elif remaining==0: text('STAGE CLEAR',135,218,36,WHITE)
+    if state=='intro':
+        top_h = LOGICAL_HEIGHT//2 - intro_open
+        pygame.draw.rect(screen.surface, (128,128,128), (0, 0, LOGICAL_WIDTH, top_h))
+        pygame.draw.rect(screen.surface, (128,128,128), (0, LOGICAL_HEIGHT-top_h, LOGICAL_WIDTH, top_h))
+        if intro_timer < 120:
+            text('STAGE %d' % stage, 210, 240, 16, BLACK)
 
 def draw():
     # Draw at the original logical resolution, then enlarge the whole frame
