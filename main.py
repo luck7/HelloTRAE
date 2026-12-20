@@ -346,8 +346,8 @@ def update():
                     else: t.y=round(t.y/8)*8
                 t.d=d; move(t); break
         if down(k['fire']): fire(t)
-        if powerup and t.box().colliderect(pygame.Rect(powerup[0]-8,powerup[1]-8,16,16)):
-            activate(t,powerup[2],powerup[0],powerup[1]); powerup=None
+        if powerup and t.box().colliderect(pygame.Rect(powerup[0],powerup[1],16,16)):
+            activate(t,powerup[2],powerup[0]+8,powerup[1]+8); powerup=None
     if spawned<20 and len(enemies)<4:
         spawn_timer-=1
         if spawn_timer<=0: spawn_enemy()
@@ -469,7 +469,7 @@ def draw_scene():
     for y,row in enumerate(levelmap):
         for x,c in enumerate(row):
             if c=='T': blit(tree,x*8,y*8)
-    if powerup and (tick//8)%2 == 0: blit(bonusicons[powerup[2]],powerup[0]-8,powerup[1]-8)
+    if powerup and (tick//8)%2 == 0: blit(bonusicons[powerup[2]],powerup[0],powerup[1])
     draw_sidebar()
     text('1P %06d'%score[0],35,5,18,WHITE)
     if player_count==2: text('2P %06d'%score[1],210,5,18,WHITE)
