@@ -374,7 +374,7 @@ def update():
         state='over'; gameover_timer=240
     elif remaining==0:
         transition+=1
-        if transition>150: state='score'; score_timer=420
+        if transition>300: state='score'; score_timer=420
 
 def draw_title():
     # Reference art is displayed at twice its source size on the logical canvas.
@@ -473,15 +473,14 @@ def draw_scene():
     draw_sidebar()
     text('1P %06d'%score[0],35,5,18,WHITE)
     if player_count==2: text('2P %06d'%score[1],210,5,18,WHITE)
-    if state=='pause' and (tick//20)%2==0: text('PAUSE',185,220,42,(255,0,0))
+    if state=='pause' and (tick//20)%2==0: text('PAUSE',195,230,30,(255,0,0))
     elif state=='over': text('GAME OVER',150,218,42,(255,80,60))
-    elif remaining==0: text('STAGE CLEAR',135,218,36,WHITE)
     if state=='intro':
         top_h = LOGICAL_HEIGHT//2 - intro_open
         pygame.draw.rect(screen.surface, (128,128,128), (0, 0, LOGICAL_WIDTH, top_h))
         pygame.draw.rect(screen.surface, (128,128,128), (0, LOGICAL_HEIGHT-top_h, LOGICAL_WIDTH, top_h))
         if intro_timer < 120:
-            text('STAGE %d' % stage, 210, 240, 16, BLACK)
+            text('STAGE %d' % stage, 210, 240, 30, BLACK)
 
 def draw():
     # Draw at the original logical resolution, then enlarge the whole frame
